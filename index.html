@@ -23,18 +23,19 @@
   header .sep { width:1px; height:24px; background:var(--line); margin:0 2px; }
   header .spacer { flex:1; }
   #deckName { width:150px; font-weight:600; }
-  #slides { overflow-y:auto; background:var(--panel); border-right:1px solid var(--line); padding:10px; }
+  #slides { overflow-y:auto; background:var(--panel); border-inline-end:1px solid var(--line); padding:10px; }
   .thumb { display:flex; gap:6px; margin-bottom:8px; cursor:pointer; }
-  .thumb > span { width:14px; color:var(--muted); text-align:right; }
+  .thumb > span { width:14px; color:var(--muted); text-align:end; }
   .thumb .frame { width:140px; height:79px; border-radius:5px; overflow:hidden; outline:2px solid transparent; position:relative; flex:none; }
   .thumb.on .frame { outline-color:var(--accent); }
   .thumb .stage { transform:scale(.109375); transform-origin:0 0; pointer-events:none; }
-  .slidebtns { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; padding-left:20px; }
+  .slidebtns { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; padding-inline-start:20px; }
   .slidebtns button { padding:4px 0; }
   main { position:relative; overflow:hidden; min-width:0; }
   #canvasWrap { position:absolute; box-shadow:0 10px 40px #0008; }
   #canvas { position:relative; width:1280px; height:720px; transform-origin:0 0; touch-action:none; }
-  .stage { position:relative; width:1280px; height:720px; overflow:hidden; }
+  .stage { position:relative; width:1280px; height:720px; overflow:hidden; direction:ltr; }
+  #canvasWrap, .thumb .frame, #show { direction:ltr; }
   #canvas .el { cursor:move; }
   .el { position:absolute; }
   .el .fx, .el .emph, .el .content { width:100%; height:100%; }
@@ -45,7 +46,7 @@
   .el .content > svg { overflow:visible; }
   .el .content > .swap { position:absolute; left:0; top:0; opacity:0; }
   .el .content > img { overflow:clip; object-fit:contain; -webkit-user-drag:none; user-select:none; }
-  .el .txt { width:100%; white-space:pre-wrap; overflow-wrap:break-word; outline:none; padding:4px 8px; }
+  .el .txt { width:100%; unicode-bidi:plaintext; white-space:pre-wrap; overflow-wrap:break-word; outline:none; padding:4px 8px; }
   .el .txt[contenteditable] { cursor:text; user-select:text; }
   #overlay { position:absolute; inset:0; overflow:visible; pointer-events:none; }
   .box { position:absolute; border:1.5px solid var(--accent); pointer-events:none; }
@@ -62,8 +63,8 @@
   #canvas.linking .el { cursor:copy; }
   .box.member { border-style:dashed; border-width:2.5px; }
   .badge { position:absolute; left:-2px; top:-2px; min-width:18px; padding:0 4px; border-radius:0 0 6px 0; color:#fff; font-weight:700; font-size:12px; text-align:center; }
-  #status { position:absolute; left:12px; bottom:8px; color:var(--muted); pointer-events:none; }
-  aside { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  #status { position:absolute; inset-inline-start:12px; bottom:8px; color:var(--muted); pointer-events:none; }
+  aside { background:var(--panel); border-inline-start:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
   .tabs { display:flex; padding:8px 8px 0; gap:4px; }
   .tabs button { flex:1; }
   #props { overflow-y:auto; padding:10px; flex:1; }
@@ -83,7 +84,7 @@
   .anim .info div { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .anim .info small { color:var(--muted); }
   .anim button { padding:0 6px; }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-inline-end:5px; }
   .hint { color:var(--muted); }
   #show { position:fixed; inset:0; background:#000; z-index:100; display:none; cursor:pointer; }
   #show.open { display:block; }
@@ -96,7 +97,7 @@
 <body>
 <div id="app">
   <header>
-    <input id="deckName" aria-label="Название презентации">
+    <input id="deckName" dir="auto" aria-label="Название презентации">
     <button id="bOpen" class="primary" title="Загрузить презентацию: PDF или PPTX (например, из NotebookLM) или проект .json. Файл можно и перетащить в окно">📂 Загрузить</button>
     <button id="bUndo" title="Отменить (Ctrl+Z)">↶</button>
     <button id="bRedo" title="Повторить (Ctrl+Shift+Z)">↷</button>
@@ -162,6 +163,7 @@ function createRuntime() {
   };
 
   // Где внутри фигуры размещается текст: левый, верхний, правый, нижний край (доли размера)
+  const RTL = false;
   const TEXT_AREA = { rect: [0, 0, 1, 1], ellipse: [.146, .146, .854, .854], triangle: [.2, .45, .8, .98], star: [.25, .34, .75, .76], arrow: [0, .3, .75, .7], heart: [.12, .16, .88, .66] };
 
   function textBox(el, splitText) {
@@ -591,14 +593,14 @@ function createRuntime() {
     };
 
     function onKey(e) {
-      if (['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown'].includes(e.key)) api.next();
-      else if (['ArrowLeft', 'ArrowUp', 'Backspace', 'PageUp'].includes(e.key)) api.prev();
+      if ([RTL ? 'ArrowLeft' : 'ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown'].includes(e.key)) api.next();
+      else if ([RTL ? 'ArrowRight' : 'ArrowLeft', 'ArrowUp', 'Backspace', 'PageUp'].includes(e.key)) api.prev();
       else if (e.key === 'Home') api.goto(0);
       else if (e.key === 'End') api.goto(deck.slides.length - 1);
       else return;
       e.preventDefault();
     }
-    const onClick = e => (e.clientX < host.clientWidth * .15 ? api.prev() : api.next());
+    const onClick = e => ((RTL ? host.clientWidth - e.clientX : e.clientX) < host.clientWidth * .15 ? api.prev() : api.next());
 
     addEventListener('resize', fit);
     addEventListener('keydown', onKey, true);
@@ -921,7 +923,7 @@ function field(obj, key, type, opts = {}) {
     input = h('select', {}, ...opts.options.map(([v, t]) => h('option', { value: v, textContent: t })));
     input.value = obj[key];
   } else if (type === 'textarea') {
-    input = h('textarea', { rows: 3, value: obj[key] });
+    input = h('textarea', { rows: 3, value: obj[key], dir: 'auto' });
   } else if (type === 'checkbox') {
     input = h('input', { type, checked: !!obj[key] });
   } else {
@@ -963,6 +965,7 @@ function renderPanel() {
   p.scrollTop = top;
 }
 
+const ltr = node => { node.dir = 'ltr'; return node; };
 function panelDesign(p) {
   const el = selected();
   if (!el) {
@@ -975,10 +978,10 @@ function panelDesign(p) {
     row('Шрифт', field(el, 'font', 'select', { options: FONTS })),
     row('Размер', field(el, 'size', 'number', { min: 8, max: 400 })),
     row('Цвет текста', field(el, 'color', 'color')),
-    buttons(
+    ltr(buttons(
       button('Ж', () => { el.bold = !el.bold; commit(); }, el.bold ? 'on' : ''),
       button('К', () => { el.italic = !el.italic; commit(); }, el.italic ? 'on' : ''),
-      ...[['left', '⇤'], ['center', '↔'], ['right', '⇥']].map(([v, t]) => button(t, () => { el.align = v; commit(); }, el.align === v ? 'on' : '')))];
+      ...[['left', '⇤'], ['center', '↔'], ['right', '⇥']].map(([v, t]) => button(t, () => { el.align = v; commit(); }, el.align === v ? 'on' : ''))))];
   if (el.type === 'text') {
     p.append(title('Текст'), ...textControls(),
       row('Фон', optionalColor(el, 'bg', '#ffd23f')),
@@ -1104,6 +1107,7 @@ function tryHover(el) {
 function linkControls(p, el) {
   const input = field(el, 'link', 'text', { placeholder: 'например, youtube.com' });
   input.id = 'linkField';
+  input.dir = 'ltr';
   const note = h('p', { className: 'hint' });
   const explain = () => {
     note.textContent = !el.link.trim() ? 'Откроется по клику во время показа.'
@@ -1911,13 +1915,27 @@ function shapeGeom(d, area, w, ht) {
   return custGeom(W, H, out, area);
 }
 
+// Язык строки по первой букве
+function scriptOf(line) {
+  const first = /[\p{L}]/u.exec(line)?.[0] || '';
+  if (/\p{Script=Hebrew}/u.test(first)) return 'he-IL';
+  if (/\p{Script=Arabic}/u.test(first)) return 'ar-SA';
+  return /\p{Script=Cyrillic}/u.test(first) ? 'ru-RU' : 'en-US';
+}
 function textBody(el, alpha) {
-  const rPr = `lang="ru-RU" sz="${Math.round(Math.min(4000, Math.max(1, el.size * .75)) * 100)}" b="${el.bold ? 1 : 0}" i="${el.italic ? 1 : 0}" dirty="0"`;
+  const style = `sz="${Math.round(Math.min(4000, Math.max(1, el.size * .75)) * 100)}" b="${el.bold ? 1 : 0}" i="${el.italic ? 1 : 0}" dirty="0"`;
   const font = xml(PPT_FONTS[el.font] || 'Arial');
   const props = `${solid(el.color, alpha)}<a:latin typeface="${font}"/><a:cs typeface="${font}"/>`;
   const algn = { left: 'l', center: 'ctr', right: 'r' }[el.align] || 'ctr';
-  const paragraphs = el.text.split('\n').map(line => `<a:p><a:pPr algn="${algn}"/>` +
-    (line ? `<a:r><a:rPr ${rPr}>${props}</a:rPr><a:t>${xml(line)}</a:t></a:r>` : '') + `<a:endParaRPr ${rPr}>${props}</a:endParaRPr></a:p>`).join('');
+  const isRtl = lang => lang === 'he-IL' || lang === 'ar-SA';
+  // Если в тексте есть строки справа налево, остальным направление тоже задаётся явно
+  const mixed = el.text.split('\n').some(line => isRtl(scriptOf(line)));
+  const paragraphs = el.text.split('\n').map(line => {
+    const lang = scriptOf(line), rtl = mixed ? ` rtl="${isRtl(lang) ? 1 : 0}"` : '';
+    const rPr = `lang="${lang}" ${style}`;
+    return `<a:p><a:pPr algn="${algn}"${rtl}/>` +
+      (line ? `<a:r><a:rPr ${rPr}>${props}</a:rPr><a:t>${xml(line)}</a:t></a:r>` : '') + `<a:endParaRPr ${rPr}>${props}</a:endParaRPr></a:p>`;
+  }).join('');
   return `<p:txBody><a:bodyPr wrap="square" lIns="${emu(8)}" tIns="${emu(4)}" rIns="${emu(8)}" bIns="${emu(4)}" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paragraphs}</p:txBody>`;
 }
 
