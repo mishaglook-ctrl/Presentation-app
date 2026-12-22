@@ -101,7 +101,8 @@
     <button id="bNew" title="Новая презентация">Новая</button>
     <button id="bOpen">Открыть</button>
     <button id="bSave" title="Сохранить файл проекта (.json)">Сохранить</button>
-    <button id="bExport" title="Один HTML-файл, который показывает презентацию">Экспорт HTML</button>
+    <button id="bExport" title="Скачать показ одним HTML-файлом">⬇ HTML</button>
+    <button id="bPptx" title="Скачать презентацию PowerPoint с анимациями">⬇ PPTX</button>
     <button id="bPreview">▷ Слайд</button>
     <button id="bShow" class="primary" title="F5">▶ Показ</button>
   </header>
@@ -461,7 +462,7 @@ function createRuntime() {
     return api;
   }
 
-  return { W, H, renderSlide, SlidePlayer, createShow, buildSteps };
+  return { W, H, SHAPES, renderSlide, SlidePlayer, createShow, buildSteps };
 }
 
 /* ============================================================
@@ -1124,8 +1125,9 @@ $('#showClose').onclick = stopShow;
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) stopShow(); else show?.refit(); });
 
 /* ---------- файлы ---------- */
-function download(name, text, type) {
-  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+function download(name, content, type) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
+  const a = h('a', { href: URL.createObjectURL(blob), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
@@ -1151,6 +1153,384 @@ createRuntime().createShow(${data}, document.getElementById('show'));
 addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F5') { e.preventDefault(); document.documentElement.requestFullscreen(); } });
 <\/script></body></html>`;
   download(fileName() + '.html', html, 'text/html');
+}
+
+/* ============================================================
+   Экспорт в PowerPoint (.pptx): ZIP-архив с XML, без библиотек
+   ============================================================ */
+const EMU = 9525; // 1 px слайда = 9525 EMU (1280×720 → 13,33×7,5 дюйма)
+const emu = v => Math.round(v * EMU);
+const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+const PML = 'application/vnd.openxmlformats-officedocument.presentationml.';
+const xml = s => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]/gu, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const rels = list => XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  list.map(([type, target], i) => `<Relationship Id="rId${i + 1}" Type="${type.includes(':') ? type : REL + type}" Target="${target}"/>`).join('') + '</Relationships>';
+
+function zip(files) {
+  const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+  const crc = d => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = table[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const enc = new TextEncoder(), parts = [], dir = [];
+  let offset = 0;
+  const record = (size, fields) => {
+    const v = new DataView(new ArrayBuffer(size));
+    for (const [pos, len, val] of fields) len === 4 ? v.setUint32(pos, val, true) : v.setUint16(pos, val, true);
+    return new Uint8Array(v.buffer);
+  };
+  for (const [name, content] of files) {
+    const data = typeof content === 'string' ? enc.encode(content) : content;
+    const n = enc.encode(name), sum = crc(data);
+    const common = at => [[at, 2, 20], [at + 2, 2, 0x800], [at + 8, 2, 0x21], [at + 10, 4, sum], [at + 14, 4, data.length], [at + 18, 4, data.length], [at + 22, 2, n.length]];
+    const local = record(30, [[0, 4, 0x04034b50], ...common(4)]);
+    dir.push(record(46, [[0, 4, 0x02014b50], [4, 2, 20], ...common(6), [42, 4, offset]]), n);
+    parts.push(local, n, data);
+    offset += local.length + n.length + data.length;
+  }
+  const dirSize = dir.reduce((s, x) => s + x.length, 0);
+  const end = record(22, [[0, 4, 0x06054b50], [8, 2, files.length], [10, 2, files.length], [12, 4, dirSize], [16, 4, offset]]);
+  return new Blob([...parts, ...dir, end], { type: PML + 'presentation' });
+}
+
+/* ---------- оформление ---------- */
+function hex(color) {
+  const c = document.createElement('canvas').getContext('2d');
+  c.fillStyle = '#000000';
+  c.fillStyle = color;
+  return /^#[0-9a-f]{6}$/i.test(c.fillStyle) ? c.fillStyle.slice(1).toUpperCase() : '000000';
+}
+const clr = (color, alpha = 1) => `<a:srgbClr val="${hex(color)}">${alpha < 1 ? `<a:alpha val="${Math.round(Math.max(0, alpha) * 100000)}"/>` : ''}</a:srgbClr>`;
+const solid = (color, alpha) => `<a:solidFill>${clr(color, alpha)}</a:solidFill>`;
+const PPT_FONTS = { 'system-ui, sans-serif': 'Arial', 'Georgia, serif': 'Georgia', '"Courier New", monospace': 'Courier New', 'Impact, "Arial Narrow", sans-serif': 'Impact', '"Comic Sans MS", "Comic Neue", cursive': 'Comic Sans MS' };
+
+function xfrm(x, y, w, ht, rot, tag = 'a:xfrm') {
+  const r = Math.round((((rot % 360) + 360) % 360) * 60000);
+  return `<${tag}${r ? ` rot="${r}"` : ''}><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${Math.max(1, emu(w))}" cy="${Math.max(1, emu(ht))}"/></${tag}>`;
+}
+function prstGeom(prst, radius, w, ht) {
+  const r = Math.min(.5, (radius || 0) / Math.max(1, Math.min(w, ht)));
+  if (prst === 'rect' && r > 0) return `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${Math.round(r * 100000)}"/></a:avLst></a:prstGeom>`;
+  return `<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>`;
+}
+const custGeom = (w, ht, paths) => `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${w}" h="${ht}">${paths}</a:path></a:pathLst></a:custGeom>`;
+// Те же контуры, что и на экране, переведённые в фигуру PowerPoint
+function shapeGeom(d) {
+  const t = d.match(/[MLCZ]|-?[\d.]+/g);
+  let out = '', i = 0, cmd = '';
+  const pt = () => `<a:pt x="${Math.round(t[i++] * 1000)}" y="${Math.round(t[i++] * 1000)}"/>`;
+  while (i < t.length) {
+    if (/[MLCZ]/.test(t[i])) cmd = t[i++];
+    if (cmd === 'M') out += `<a:moveTo>${pt()}</a:moveTo>`;
+    else if (cmd === 'L') out += `<a:lnTo>${pt()}</a:lnTo>`;
+    else if (cmd === 'C') out += `<a:cubicBezTo>${pt()}${pt()}${pt()}</a:cubicBezTo>`;
+    else out += '<a:close/>';
+  }
+  return custGeom(100000, 100000, out);
+}
+
+function shapeXml(el, id, image) {
+  const name = `name="${el.type} ${id}"`;
+  const alpha = el.opacity ?? 1;
+  if (el.type === 'image') {
+    // Как на экране: картинка вписана в рамку с сохранением пропорций
+    const k = Math.min(el.w / image.w, el.h / image.h);
+    const w = image.w * k, ht = image.h * k;
+    return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" ${name}/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
+      `<p:blipFill><a:blip r:embed="${image.rId}">${alpha < 1 ? `<a:alphaModFix amt="${Math.round(alpha * 100000)}"/>` : ''}</a:blip><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+      `<p:spPr>${xfrm(el.x + (el.w - w) / 2, el.y + (el.h - ht) / 2, w, ht, el.rot)}${prstGeom('rect', el.radius, w, ht)}</p:spPr></p:pic>`;
+  }
+  const sw = el.strokeWidth || 0;
+  let box = [el.x, el.y, el.w, el.h], geom, fill, line = '<a:ln><a:noFill/></a:ln>', body = '', txBox = '';
+  if (el.type === 'text') {
+    txBox = ' txBox="1"';
+    geom = prstGeom('rect', el.radius, el.w, el.h);
+    fill = el.bg ? solid(el.bg, alpha) : '<a:noFill/>';
+    const rPr = `lang="ru-RU" sz="${Math.round(Math.min(4000, Math.max(1, el.size * .75)) * 100)}" b="${el.bold ? 1 : 0}" i="${el.italic ? 1 : 0}" dirty="0"`;
+    const font = xml(PPT_FONTS[el.font] || 'Arial');
+    const props = `${solid(el.color, alpha)}<a:latin typeface="${font}"/><a:cs typeface="${font}"/>`;
+    const algn = { left: 'l', center: 'ctr', right: 'r' }[el.align] || 'ctr';
+    const paragraphs = el.text.split('\n').map(line => `<a:p><a:pPr algn="${algn}"/>` +
+      (line ? `<a:r><a:rPr ${rPr}>${props}</a:rPr><a:t>${xml(line)}</a:t></a:r>` : '') + `<a:endParaRPr ${rPr}>${props}</a:endParaRPr></a:p>`).join('');
+    body = `<p:txBody><a:bodyPr wrap="square" lIns="${emu(8)}" tIns="${emu(4)}" rIns="${emu(8)}" bIns="${emu(4)}" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paragraphs}</p:txBody>`;
+  } else if (el.type === 'line') {
+    const w = emu(el.w), ht = emu(el.h);
+    geom = custGeom(w, ht, `<a:moveTo><a:pt x="0" y="${Math.round(ht / 2)}"/></a:moveTo><a:lnTo><a:pt x="${w}" y="${Math.round(ht / 2)}"/></a:lnTo>`);
+    fill = '<a:noFill/>';
+    line = `<a:ln w="${emu(sw || 6)}" cap="rnd">${solid(el.fill, alpha)}</a:ln>`;
+  } else {
+    fill = solid(el.fill, alpha);
+    if (sw) line = `<a:ln w="${emu(sw)}">${solid(el.stroke, alpha)}<a:round/></a:ln>`;
+    if (el.type === 'rect' || el.type === 'ellipse') {
+      // На экране обводка рисуется внутри рамки, в PowerPoint — по центру контура
+      box = [el.x + sw / 2, el.y + sw / 2, Math.max(1, el.w - sw), Math.max(1, el.h - sw)];
+      geom = prstGeom(el.type, el.type === 'rect' ? el.radius : 0, box[2], box[3]);
+    } else geom = shapeGeom(R.SHAPES[el.type]);
+  }
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" ${name}/><p:cNvSpPr${txBox}/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(...box, el.rot)}${geom}${fill}${line}</p:spPr>${body}</p:sp>`;
+}
+
+/* ---------- анимации ---------- */
+function rotateHue(color, deg) {
+  const n = parseInt(hex(color), 16);
+  const rgb = [n >> 16, n >> 8 & 255, n & 255].map(v => v / 255);
+  const max = Math.max(...rgb), min = Math.min(...rgb), d = max - min, [r, g, b] = rgb;
+  let hue = !d ? 0 : max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  hue = (hue * 60 + deg + 360) % 360;
+  const f = k => { const x = (k + hue / 60) % 6; return Math.round((max - d * Math.max(0, Math.min(x, 4 - x, 1))) * 255).toString(16).padStart(2, '0'); };
+  return '#' + f(5) + f(3) + f(1);
+}
+
+function timingXml(slide, ids) {
+  if (!slide.anims.length) return '';
+  let nid = 2; // 1 — корень, 2 — основная последовательность
+  const groupsOf = {}, builds = [];
+  const elements = new Map(slide.elements.map(e => [e.id, e]));
+  const state = new Map(slide.elements.map(e => [e.id, { tx: 0, ty: 0 }]));
+  const frac = (px, total) => +(px / total).toFixed(5);
+
+  function effect(a, delay, nodeType) {
+    const el = elements.get(a.elId), spid = ids.get(a.elId), st = state.get(a.elId);
+    const dur = Math.max(1, Math.round((+a.duration || (a.kind === 'emph' ? 1 : 0)) * 1000));
+    const ease = a.easing === 'ease-in' ? ' accel="50000"' : a.easing === 'linear' ? '' : a.easing === 'ease-in-out' ? ' accel="50000" decel="50000"' : ' decel="50000"';
+    const isText = el.type === 'text';
+    const effectId = ++nid;
+    let preset = [0, 0], cls = a.kind === 'in' ? 'entr' : a.kind === 'out' ? 'exit' : a.kind, body = '', iterate = '';
+
+    const cTn = (d, at = 0, extra = '') => `<p:cTn id="${++nid}" dur="${Math.max(1, Math.round(d))}" fill="hold"${extra}>${at ? `<p:stCondLst><p:cond delay="${Math.round(at)}"/></p:stCondLst>` : ''}</p:cTn>`;
+    const tgt = `<p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl>`;
+    const bhvr = (d, { at, extra, names = [], attrs = '' } = {}) => `<p:cBhvr${attrs}>${cTn(d, at, extra)}${tgt}${names.length ? `<p:attrNameLst>${names.map(n => `<p:attrName>${n}</p:attrName>`).join('')}</p:attrNameLst>` : ''}</p:cBhvr>`;
+    const val = v => typeof v === 'number' ? `<p:fltVal val="${v}"/>` : `<p:strVal val="${v}"/>`;
+    const set = (attr, v, at = 0, d = 1) => `<p:set>${bhvr(d, { at, names: [attr] })}<p:to>${val(v)}</p:to></p:set>`;
+    const anim = (attr, points, d = dur, mode = 'lin') => `<p:anim calcmode="${mode}" valueType="${mode === 'discrete' ? 'str' : 'num'}">${bhvr(d, { names: [attr], extra: mode === 'discrete' ? '' : ease, attrs: ' additive="base"' })}<p:tavLst>` +
+      points.map(([tm, v]) => `<p:tav tm="${Math.round(tm * 100000)}"><p:val>${val(v)}</p:val></p:tav>`).join('') + '</p:tavLst></p:anim>';
+    const filter = (name, inOut) => `<p:animEffect transition="${inOut}" filter="${name}">${bhvr(dur)}</p:animEffect>`;
+    const path = (points, d = dur, extra = '') => `<p:animMotion origin="layout" path="M ${points.map(([x, y]) => `${frac(st.tx + x, R.W)} ${frac(st.ty + y, R.H)}`).join(' L ')} E" pathEditMode="relative">${bhvr(d, { names: ['ppt_x', 'ppt_y'], extra })}</p:animMotion>`;
+    const grow = (from, to, at, d, extra = '') => `<p:animScale>${bhvr(d, { at, extra })}<p:from x="${from[0] * 1000}" y="${from[1] * 1000}"/><p:to x="${to[0] * 1000}" y="${to[1] * 1000}"/></p:animScale>`;
+    const growBy = (percent, at, d, extra = '') => `<p:animScale>${bhvr(d, { at, extra })}<p:by x="${Math.round(percent * 1000)}" y="${Math.round(percent * 1000)}"/></p:animScale>`;
+    const turn = (deg, at, d, extra = '') => `<p:animRot by="${Math.round(deg * 60000)}">${bhvr(d, { at, extra, names: ['r'] })}</p:animRot>`;
+
+    if (a.kind === 'in' || a.kind === 'out') {
+      const isIn = a.kind === 'in', io = isIn ? 'in' : 'out';
+      // Кадры появления; для исчезновения они идут в обратном порядке
+      const to = (attr, from, end) => anim(attr, isIn ? [[0, from], [1, end]] : [[0, end], [1, from]]);
+      const size = (kw, kh) => to('ppt_w', kw, '#ppt_w') + to('ppt_h', kh, '#ppt_h');
+      const fly = { flyLeft: [8, 'ppt_x', '0-#ppt_w/2', -(el.x + el.w), 0], flyRight: [2, 'ppt_x', '1+#ppt_w/2', R.W - el.x, 0],
+        flyTop: [1, 'ppt_y', '0-#ppt_h/2', 0, -(el.y + el.h)], flyBottom: [4, 'ppt_y', '1+#ppt_h/2', 0, R.H - el.y] }[a.effect];
+      if (fly) {
+        preset = [2, fly[0]];
+        const moved = st.tx || st.ty;
+        if (moved) body = path(isIn ? [[fly[3] - st.tx, fly[4] - st.ty], [0, 0]] : [[0, 0], [fly[3] - st.tx, fly[4] - st.ty]], dur, ease);
+        else body = to('ppt_x', fly[1] === 'ppt_x' ? fly[2] : '#ppt_x', '#ppt_x') + to('ppt_y', fly[1] === 'ppt_y' ? fly[2] : '#ppt_y', '#ppt_y');
+      } else if (a.effect === 'typewriter' && isText) {
+        preset = [1, 0];
+        const chars = Math.max(1, Array.from(el.text).length);
+        iterate = `<p:iterate type="lt"${isIn ? '' : ' backwards="1"'}><p:tmAbs val="${Math.max(1, Math.round(dur / chars))}"/></p:iterate>`;
+      } else if (a.effect === 'wipe') {
+        preset = [22, isIn ? 8 : 2];
+        body = filter(isIn ? 'wipe(left)' : 'wipe(right)', io);
+      } else if (a.effect === 'zoom') {
+        preset = [53, isIn ? 16 : 32];
+        body = size(0, 0) + filter('fade', io);
+      } else if (a.effect === 'pop') {
+        preset = [53, isIn ? 16 : 32];
+        const frames = [[0, .3], [.6, 1.15], [.8, .93], [1, 1]];
+        const scaled = attr => anim(attr, (isIn ? frames : frames.map(([t, k]) => [1 - t, k]).reverse()).map(([t, k]) => [t, `#${attr}*${k}`]));
+        body = scaled('ppt_w') + scaled('ppt_h') + filter('fade', io);
+      } else if (a.effect === 'spin') {
+        preset = [31, 0];
+        body = size(0, 0) + to('style.rotation', -360, 0) + filter('fade', io);
+      } else if (a.effect === 'flip') {
+        preset = [17, 10];
+        body = size(0, '#ppt_h') + filter('fade', io);
+      } else { // fade и blur (размытия в PowerPoint нет)
+        preset = [10, 0];
+        body = filter('fade', io);
+      }
+      if (a.effect === 'typewriter') body = set('style.visibility', isIn ? 'visible' : 'hidden');
+      else body = isIn ? set('style.visibility', 'visible') + body : body + set('style.visibility', 'hidden', dur - 1);
+    } else if (a.kind === 'emph') {
+      const d = dur;
+      if (a.effect === 'pulse') { preset = [26, 0]; body = growBy(118, 0, d / 2, ' autoRev="1"'); }
+      else if (a.effect === 'heartbeat') { preset = [6, 0]; body = growBy(120, 0, d * .2, ' autoRev="1"') + growBy(120, d * .4, d * .2, ' autoRev="1"'); }
+      else if (a.effect === 'spin') { preset = [8, 0]; body = turn(360, 0, d); }
+      else if (a.effect === 'swing') { preset = [32, 0]; body = [15, -27, 19, -11, 4].map((deg, i) => turn(deg, d / 5 * i, d / 5)).join(''); }
+      else if (a.effect === 'jelly') {
+        preset = [6, 0];
+        const k = [[100, 100], [125, 75], [80, 120], [110, 90], [100, 100]];
+        body = k.slice(1).map((v, i) => grow(k[i], v, d / 4 * i, d / 4)).join('');
+      } else if (a.effect === 'flash') {
+        preset = [35, 0];
+        body = anim('style.visibility', [[0, 'visible'], [.125, 'hidden'], [.375, 'visible'], [.625, 'hidden'], [.875, 'visible']], d, 'discrete');
+      } else if (a.effect === 'rainbow') {
+        const base = isText ? el.color : el.fill;
+        preset = [21, 0];
+        const attr = isText ? 'style.color' : 'fillcolor';
+        // Картинку и линию перекрасить нельзя: оставляем пустое действие, чтобы не сбился порядок кликов
+        if (el.type === 'image' || el.type === 'line') body = set('style.visibility', 'visible');
+        else body = [60, 120, 180, 240, 300, 360].map((deg, i) => `<p:animClr clrSpc="rgb" dir="cw">${bhvr(d / 6, { at: d / 6 * i, names: [attr] })}<p:to>${clr(rotateHue(base, deg))}</p:to></p:animClr>`).join('');
+        if (attr === 'fillcolor' && el.type !== 'image' && el.type !== 'line') body += set('fill.type', 'solid', 0, d) + set('fill.on', 'true', 0, d);
+      } else { // shake, bounce, float — это пути перемещения
+        cls = 'path';
+        const points = a.effect === 'shake' ? [[0, 0], [-18, 0], [16, 0], [-12, 0], [8, 0], [0, 0]]
+          : a.effect === 'bounce' ? [[0, 0], [0, -50], [0, 0], [0, -20], [0, 0]] : [[0, 0], [0, -16], [0, 0]];
+        body = path(points);
+      }
+    } else if (a.effect === 'move') {
+      body = path([[0, 0], [+a.dx || 0, +a.dy || 0]], dur, ease);
+      st.tx += +a.dx || 0; st.ty += +a.dy || 0;
+    } else if (a.effect === 'rotate') {
+      cls = 'emph'; preset = [8, 0];
+      body = turn(+a.angle || 0, 0, dur, ease);
+    } else if (a.effect === 'scale') {
+      cls = 'emph'; preset = [6, 0];
+      body = growBy((+a.factor || 1) * 100, 0, dur, ease);
+    } else { // прозрачность
+      cls = 'emph'; preset = [9, 0];
+      const o = +Math.max(0, Math.min(1, +a.to)).toFixed(3);
+      body = `<p:set><p:cBhvr rctx="PPT"><p:cTn id="${++nid}" dur="indefinite"/>${tgt}<p:attrNameLst><p:attrName>style.opacity</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="${o}"/></p:to></p:set>` +
+        `<p:animEffect filter="image" prLst="opacity: ${o}"><p:cBhvr rctx="IE"><p:cTn id="${++nid}" dur="indefinite"/>${tgt}</p:cBhvr></p:animEffect>`;
+    }
+
+    let grp = '';
+    if (el.type !== 'image') {
+      const g = groupsOf[spid] = (groupsOf[spid] ?? -1) + 1;
+      grp = ` grpId="${g}"`;
+      builds.push(`<p:bldP spid="${spid}" grpId="${g}" animBg="1"/>`);
+    }
+    const repeat = a.kind !== 'emph' ? '' : a.loop ? ' repeatCount="indefinite"' : a.repeat > 1 ? ` repeatCount="${Math.round(a.repeat * 1000)}"` : '';
+    return `<p:par><p:cTn id="${effectId}" presetID="${preset[0]}" presetClass="${cls}" presetSubtype="${preset[1]}"${repeat} fill="hold"${grp} nodeType="${nodeType}"><p:stCondLst><p:cond delay="${Math.round(delay)}"/></p:stCondLst>${iterate}<p:childTnLst>${body}</p:childTnLst></p:cTn></p:par>`;
+  }
+
+  // Шаг = один клик. Внутри шага новая группа начинается с каждой анимации «после предыдущей»
+  const par = (cond, children) => { const id = ++nid; return `<p:par><p:cTn id="${id}" fill="hold"><p:stCondLst>${cond}</p:stCondLst><p:childTnLst>${children()}</p:childTnLst></p:cTn></p:par>`; };
+  const steps = R.buildSteps(slide.anims).map((step, stepIndex) => {
+    const groups = [];
+    let prevStart = 0, end = 0;
+    for (const a of step) {
+      const base = a.trigger === 'after' ? end : a.trigger === 'with' ? prevStart : 0;
+      const start = base + (+a.delay || 0) * 1000;
+      prevStart = start;
+      if (!groups.length || a.trigger === 'after') groups.push({ at: a.trigger === 'after' ? end : 0, items: [] });
+      const group = groups[groups.length - 1];
+      group.items.push({ a, delay: Math.max(0, start - group.at) });
+      const times = a.kind === 'emph' && !a.loop ? (+a.repeat || 1) : 1;
+      end = Math.max(end, start + Math.max(1, (+a.duration || 0) * 1000) * times);
+    }
+    if (!groups.length) return '';
+    const auto = stepIndex === 0 ? '<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>' : '';
+    return par('<p:cond delay="indefinite"/>' + auto, () => groups.map(g => par(`<p:cond delay="${Math.round(g.at)}"/>`, () =>
+      g.items.map(({ a, delay }) => effect(a, delay, { click: 'clickEffect', with: 'withEffect', after: 'afterEffect' }[a.trigger] || 'withEffect')).join(''))).join(''));
+  }).join('');
+
+  const bld = builds.length ? `<p:bldLst>${builds.join('')}</p:bldLst>` : '';
+  return '<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>' +
+    steps + '</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>' + bld + '</p:timing>';
+}
+
+function transitionXml(name) {
+  const inner = { fade: '<p:fade/>', push: '<p:push dir="l"/>', up: '<p:push dir="u"/>', zoom: '<p:zoom dir="in"/>', circle: '<p:circle/>' }[name];
+  if (inner) return `<p:transition spd="med">${inner}</p:transition>`;
+  if (name !== 'flip') return '';
+  // «Переворот» есть только в PowerPoint 2010+, для старых версий — растворение
+  return '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14"><p:transition spd="med" p14:dur="700"><p14:flip dir="l"/></p:transition></mc:Choice><mc:Fallback><p:transition spd="med"><p:fade/></p:transition></mc:Fallback></mc:AlternateContent>';
+}
+
+/* ---------- сборка файла ---------- */
+async function pptxImage(dataUrl, fallbackW, fallbackH) {
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode();
+  const w = img.naturalWidth || fallbackW, ht = img.naturalHeight || fallbackH;
+  let url = dataUrl;
+  let type = /^data:image\/(png|jpeg|gif);base64,/.exec(url)?.[1];
+  if (!type) { // WebP, SVG и прочее PowerPoint может не открыть — переводим в PNG
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = ht;
+    canvas.getContext('2d').drawImage(img, 0, 0, w, ht);
+    url = canvas.toDataURL('image/png');
+    type = 'png';
+  }
+  return { w, h: ht, type, bytes: Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0)) };
+}
+
+const EMPTY_TREE = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>';
+
+function themeXml() {
+  const colors = { dk1: '000000', lt1: 'FFFFFF', dk2: '1C2030', lt2: 'EEEEF2', accent1: '6C8CFF', accent2: 'FF5D73', accent3: '2EC4B6', accent4: 'FFD23F', accent5: '4CD97B', accent6: 'FF3D81', hlink: '0563C1', folHlink: '954F72' };
+  const font = '<a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>';
+  const ph = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
+  return XML + `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Slidemaker"><a:themeElements><a:clrScheme name="Slidemaker">` +
+    Object.entries(colors).map(([k, v]) => `<a:${k}><a:srgbClr val="${v}"/></a:${k}>`).join('') +
+    `</a:clrScheme><a:fontScheme name="Slidemaker"><a:majorFont>${font}</a:majorFont><a:minorFont>${font}</a:minorFont></a:fontScheme><a:fmtScheme name="Slidemaker">` +
+    `<a:fillStyleLst>${ph.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${`<a:ln w="9525">${ph}</a:ln>`.repeat(3)}</a:lnStyleLst>` +
+    `<a:effectStyleLst>${'<a:effectStyle><a:effectLst/></a:effectStyle>'.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${ph.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+}
+
+async function buildPptx(data) {
+  const media = new Map(), files = [], slideTypes = [];
+  for (const [i, s] of data.slides.entries()) {
+    const n = i + 1, links = [['slideLayout', '../slideLayouts/slideLayout1.xml']], ids = new Map();
+    let shapes = '';
+    const used = {};
+    for (const el of s.elements) {
+      let image = null;
+      if (el.type === 'image') {
+        if (!data.assets[el.asset]) continue;
+        if (!media.has(el.asset)) {
+          const m = await pptxImage(data.assets[el.asset], el.w, el.h);
+          m.file = `image${media.size + 1}.${m.type}`;
+          media.set(el.asset, m);
+        }
+        const m = media.get(el.asset);
+        if (!used[el.asset]) used[el.asset] = 'rId' + links.push(['image', '../media/' + m.file]);
+        image = { ...m, rId: used[el.asset] };
+      }
+      const id = ids.size + 2;
+      ids.set(el.id, id);
+      shapes += shapeXml(el, id, image);
+    }
+    const bg = s.bg2 ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${clr(s.bg)}</a:gs><a:gs pos="100000">${clr(s.bg2)}</a:gs></a:gsLst><a:lin ang="2700000" scaled="0"/></a:gradFill>` : solid(s.bg);
+    const anims = s.anims.filter(a => ids.has(a.elId));
+    files.push([`ppt/slides/slide${n}.xml`, XML + `<p:sld ${NS}><p:cSld><p:bg><p:bgPr>${bg}<a:effectLst/></p:bgPr></p:bg><p:spTree>${EMPTY_TREE}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` +
+      transitionXml(s.transition) + timingXml({ ...s, anims }, ids) + '</p:sld>']);
+    files.push([`ppt/slides/_rels/slide${n}.xml.rels`, rels(links)]);
+    slideTypes.push(`<Override PartName="/ppt/slides/slide${n}.xml" ContentType="${PML}slide+xml"/>`);
+  }
+  for (const m of media.values()) files.push(['ppt/media/' + m.file, m.bytes]);
+
+  const override = (part, type) => `<Override PartName="${part}" ContentType="${type}"/>`;
+  files.unshift(['[Content_Types].xml', XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+    ['png', 'jpeg', 'gif'].map(t => `<Default Extension="${t}" ContentType="image/${t}"/>`).join('') +
+    override('/ppt/presentation.xml', PML + 'presentation.main+xml') +
+    override('/ppt/slideMasters/slideMaster1.xml', PML + 'slideMaster+xml') +
+    override('/ppt/slideLayouts/slideLayout1.xml', PML + 'slideLayout+xml') +
+    override('/ppt/theme/theme1.xml', 'application/vnd.openxmlformats-officedocument.theme+xml') +
+    override('/docProps/core.xml', 'application/vnd.openxmlformats-package.core-properties+xml') +
+    slideTypes.join('') + '</Types>']);
+  files.push(
+    ['_rels/.rels', rels([['officeDocument', 'ppt/presentation.xml'], ['http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties', 'docProps/core.xml']])],
+    ['docProps/core.xml', XML + `<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${xml(data.name)}</dc:title></cp:coreProperties>`],
+    ['ppt/presentation.xml', XML + `<p:presentation ${NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>` +
+      data.slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 3}"/>`).join('') +
+      `</p:sldIdLst><p:sldSz cx="${emu(R.W)}" cy="${emu(R.H)}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`],
+    ['ppt/_rels/presentation.xml.rels', rels([['slideMaster', 'slideMasters/slideMaster1.xml'], ['theme', 'theme/theme1.xml'], ...data.slides.map((_, i) => ['slide', `slides/slide${i + 1}.xml`])])],
+    ['ppt/theme/theme1.xml', themeXml()],
+    ['ppt/slideMasters/slideMaster1.xml', XML + `<p:sldMaster ${NS}><p:cSld><p:spTree>${EMPTY_TREE}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`],
+    ['ppt/slideMasters/_rels/slideMaster1.xml.rels', rels([['slideLayout', '../slideLayouts/slideLayout1.xml'], ['theme', '../theme/theme1.xml']])],
+    ['ppt/slideLayouts/slideLayout1.xml', XML + `<p:sldLayout ${NS} type="blank" preserve="1"><p:cSld name="Пустой"><p:spTree>${EMPTY_TREE}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`],
+    ['ppt/slideLayouts/_rels/slideLayout1.xml.rels', rels([['slideMaster', '../slideMasters/slideMaster1.xml']])]
+  );
+  return zip(files);
+}
+
+async function exportPptx() {
+  try {
+    download(fileName() + '.pptx', await buildPptx(usedDeck()));
+  } catch (e) {
+    console.error(e);
+    alert('Не удалось создать PPTX: ' + e.message);
+  }
 }
 
 function loadDeck(d) {
@@ -1190,6 +1570,7 @@ $('#fOpen').onchange = async e => {
 };
 $('#bSave').onclick = () => download(fileName() + '.json', JSON.stringify(usedDeck()), 'application/json');
 $('#bExport').onclick = exportHtml;
+$('#bPptx').onclick = exportPptx;
 $('#bPreview').onclick = preview;
 $('#bShow').onclick = () => startShow(cur);
 $('#deckName').onchange = e => { deck.name = e.target.value; commit(false); };
