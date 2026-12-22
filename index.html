@@ -51,6 +51,12 @@
   .handle.rot { border-radius:50%; cursor:grab; }
   .ghost { position:absolute; border:2px dashed #ffb020; background:#ffb02022; pointer-events:auto; cursor:move; display:flex; align-items:center; justify-content:center; color:#ffb020; font-weight:700; }
   .guide { position:absolute; background:#ff3d81; }
+  #cutBar { position:absolute; top:8px; left:8px; right:8px; z-index:5; display:flex; flex-wrap:wrap; gap:5px; align-items:center; justify-content:center; padding:7px; background:var(--panel); border:1px solid var(--accent); border-radius:10px; }
+  #cutBar[hidden] { display:none; }
+  #cutBar label { display:flex; align-items:center; gap:5px; }
+  #cutBar input[type=range] { width:90px; }
+  #cutBar .hint { width:100%; text-align:center; }
+  #canvas.cutting .el { cursor:crosshair; }
   #status { position:absolute; left:12px; bottom:8px; color:var(--muted); pointer-events:none; }
   aside { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
   .tabs { display:flex; padding:8px 8px 0; gap:4px; }
@@ -87,8 +93,8 @@
     <button id="bRedo" title="Повторить (Ctrl+Shift+Z)">↷</button>
     <span class="sep"></span>
     <button data-add="text">🅣 Текст</button>
-    <button data-add="rect">▭ Прямоугольник</button>
-    <button data-add="ellipse">◯ Круг</button>
+    <button data-add="rect" title="Прямоугольник">▭</button>
+    <button data-add="ellipse" title="Круг">◯</button>
     <select id="addShape" style="width:auto" aria-label="Другие фигуры">
       <option value="">Фигуры…</option>
       <option value="triangle">△ Треугольник</option>
@@ -99,9 +105,10 @@
     </select>
     <button id="bImage">🖼 Картинка</button>
     <button id="bEmoji">😀 Эмодзи</button>
+    <button id="bCut" title="Вырезать кусок картинки, чтобы анимировать его отдельно">✂ Вырезать</button>
     <span class="spacer"></span>
     <button id="bNew" title="Новая презентация">Новая</button>
-    <button id="bOpen">Открыть</button>
+    <button id="bOpen" title="Открыть проект (.json) или презентацию PowerPoint (.pptx), например из NotebookLM">Открыть</button>
     <button id="bSave" title="Сохранить файл проекта (.json)">Сохранить</button>
     <button id="bExport" title="Скачать показ одним HTML-файлом">⬇ HTML</button>
     <button id="bPptx" title="Скачать презентацию PowerPoint с анимациями">⬇ PPTX</button>
@@ -112,6 +119,7 @@
   <main id="main">
     <div id="canvasWrap"><div id="canvas"></div><div id="overlay"></div></div>
     <div id="status"></div>
+    <div id="cutBar" hidden></div>
   </main>
   <aside>
     <div class="tabs">
@@ -125,7 +133,7 @@
 <div id="show"></div>
 <button id="showClose">✕ Esc</button>
 <input type="file" id="fImage" accept="image/*" hidden>
-<input type="file" id="fOpen" accept=".json,application/json" hidden>
+<input type="file" id="fOpen" accept=".json,.pptx,application/json" hidden>
 
 <script>
 'use strict';
@@ -548,6 +556,7 @@ const newSlide = (bg = '#ffffff') => ({ id: uid(), bg, bg2: '', transition: 'fad
 
 function makeElement(type, extra = {}) {
   const el = { id: uid(), type, x: 440, y: 260, w: 400, h: 200, rot: 0, opacity: 1, hover: '', hoverLoop: false };
+  if (type === 'image') el.cut = false;
   if (type === 'text') Object.assign(el, { text: 'Текст', size: 48, color: '#1c2030', align: 'center', font: FONTS[0][0], bold: false, italic: false, bg: '', radius: 0, h: 100, y: 310 });
   else if (type === 'image') Object.assign(el, { asset: '', radius: 0 });
   else Object.assign(el, { fill: '#6c8cff', stroke: '#1c2030', strokeWidth: 0, radius: type === 'rect' ? 16 : 0 });
@@ -645,7 +654,7 @@ async function persist() {
   const d = await db;
   if (!d) return status('Автосохранение недоступно — используйте «Сохранить»');
   const tx = d.transaction('kv', 'readwrite');
-  tx.objectStore('kv').put(JSON.parse(JSON.stringify(deck)), 'deck');
+  tx.objectStore('kv').put(usedDeck(), 'deck');
   tx.oncomplete = () => status('Сохранено в браузере');
   tx.onerror = tx.onabort = () => status('Не удалось сохранить — используйте «Сохранить»');
 }
@@ -704,12 +713,13 @@ function renderCanvas() {
 
 function fitCanvas() {
   const m = $('#main');
-  scale = Math.max(.1, Math.min((m.clientWidth - 48) / R.W, (m.clientHeight - 64) / R.H));
+  const bar = $('#cutBar').hidden ? 0 : $('#cutBar').offsetHeight + 8; // панель вырезания не должна закрывать слайд
+  scale = Math.max(.1, Math.min((m.clientWidth - 48) / R.W, (m.clientHeight - bar - 64) / R.H));
   const wrap = $('#canvasWrap');
   wrap.style.width = R.W * scale + 'px';
   wrap.style.height = R.H * scale + 'px';
   wrap.style.left = (m.clientWidth - R.W * scale) / 2 + 'px';
-  wrap.style.top = (m.clientHeight - R.H * scale) / 2 + 'px';
+  wrap.style.top = bar + (m.clientHeight - bar - R.H * scale) / 2 + 'px';
   $('#canvas').style.transform = `scale(${scale})`;
   renderOverlay();
 }
@@ -727,7 +737,7 @@ function renderOverlay(guides = []) {
   const px = v => v * scale + 'px';
   for (const g of guides) div('guide', g.x !== undefined ? { left: px(g.x), top: 0, width: '1px', height: '100%' } : { top: px(g.y), left: 0, height: '1px', width: '100%' });
   const el = selected();
-  if (!el || editing) return;
+  if (!el || editing || cut.on) return;
   const box = div('box', { left: px(el.x), top: px(el.y), width: px(el.w), height: px(el.h), transform: `rotate(${el.rot}deg)` });
   const marks = [['nw', 0, 0], ['n', .5, 0], ['ne', 1, 0], ['e', 1, .5], ['se', 1, 1], ['s', .5, 1], ['sw', 0, 1], ['w', 0, .5]];
   for (const [dir, fx, fy] of marks) {
@@ -880,7 +890,8 @@ function panelDesign(p) {
     if (under) p.append(buttons(button('⤵ Вставить в фигуру под ним', () => mergeIntoShape(el, under), 'primary')),
       h('p', { className: 'hint', textContent: 'Текст и фигура станут одним предметом и будут анимироваться вместе.' }));
   } else if (el.type === 'image') {
-    p.append(title('Картинка'), row('Скругление', field(el, 'radius', 'number', { min: 0 })));
+    p.append(title('Картинка'), row('Скругление', field(el, 'radius', 'number', { min: 0 })),
+      buttons(button('✂ Вырезать кусок', () => setCut(true), 'primary'), button('На весь слайд', () => { Object.assign(el, { x: 0, y: 0, w: R.W, h: R.H, rot: 0 }); commit(); })));
   } else {
     p.append(title('Фигура'), row('Цвет', field(el, 'fill', 'color')));
     if (el.type !== 'line') p.append(row('Обводка', color(el, 'stroke', '#000000')));
@@ -907,8 +918,8 @@ function elementLabel(el) {
 
 function panelAnim(p) {
   const s = slide(), el = selected();
-  p.append(title('При наведении курсора'));
   if (el) {
+    p.append(title('При наведении курсора'));
     const hover = field(el, 'hover', 'select', { options: HOVER });
     hover.id = 'hoverEffect';
     hover.addEventListener('change', () => tryHover(el));
@@ -1057,12 +1068,257 @@ function addImage(file) {
   reader.readAsDataURL(file);
 }
 
+/* ============================================================
+   Вырезание кусков из картинки
+   ============================================================ */
+const CUT_SHAPES = [['round', '▢ Скруглённый'], ['circle', '◯ Круг'], ['ellipse', '⬭ Овал'], ['rect', '▭ Прямой'],
+  ['triangle', '△'], ['star', '☆'], ['heart', '♡'], ['arrow', '➜'], ['lasso', '✎ Свободно']];
+const cut = { on: false, shape: 'round', radius: 32, patch: true };
+
+// Контур обрезки в координатах слайда
+function cutD(shape, r, points) {
+  const { x, y, w, h } = r;
+  if (shape === 'lasso') return 'M' + points.map(p => `${p.x} ${p.y}`).join(' L') + ' Z';
+  if (shape === 'circle' || shape === 'ellipse') {
+    const rx = w / 2, ry = h / 2;
+    return `M${x} ${y + ry} A${rx} ${ry} 0 1 0 ${x + w} ${y + ry} A${rx} ${ry} 0 1 0 ${x} ${y + ry} Z`;
+  }
+  if (shape === 'round' || shape === 'rect') {
+    const c = shape === 'round' ? Math.min(cut.radius, w / 2, h / 2) : 0;
+    const corner = (tx, ty) => (c ? `A${c} ${c} 0 0 1 ${tx} ${ty}` : '');
+    return `M${x + c} ${y} L${x + w - c} ${y} ${corner(x + w, y + c)} L${x + w} ${y + h - c} ${corner(x + w - c, y + h)} L${x + c} ${y + h} ${corner(x, y + h - c)} L${x} ${y + c} ${corner(x + c, y)} Z`;
+  }
+  let i = 0;
+  return R.SHAPES[shape].replace(/-?\d+(\.\d+)?/g, v => (i++ % 2 ? y + v * h / 100 : x + v * w / 100).toFixed(2));
+}
+
+function setCut(on) {
+  cut.on = on;
+  if (on) { selId = animId = null; renderPanel(); }
+  $('#canvasWrap').style.cursor = on ? 'crosshair' : '';
+  $('#canvas').classList.toggle('cutting', on);
+  renderCutBar();
+  fitCanvas();
+}
+function renderCutBar() {
+  const bar = $('#cutBar');
+  bar.hidden = !cut.on;
+  $('#bCut').classList.toggle('on', cut.on);
+  if (!cut.on) return;
+  const radius = h('input', { type: 'range', min: 4, max: 200, value: cut.radius, title: 'Скругление углов' });
+  radius.oninput = () => { cut.radius = +radius.value; };
+  const patch = h('input', { type: 'checkbox', checked: cut.patch });
+  patch.onchange = () => { cut.patch = patch.checked; };
+  bar.replaceChildren(
+    ...CUT_SHAPES.map(([id, label]) => button(label, () => { cut.shape = id; renderCutBar(); }, cut.shape === id ? 'on' : '')),
+    ...(cut.shape === 'round' ? [h('label', {}, 'Углы ', radius)] : []),
+    h('label', { title: 'Закрашивает место под вырезанным куском цветом фона, чтобы кусок можно было убрать или увести' }, patch, ' Заклеить место'),
+    button('✕ Esc', () => setCut(false)),
+    h('div', { className: 'hint', textContent: cut.shape === 'lasso' ? 'Обведите нужное мышью, не отпуская кнопку.' : 'Растяните рамку вокруг нужного места на картинке.' }));
+}
+
+function startCut(e) {
+  e.preventDefault();
+  const start = point(e), points = [start];
+  let rect = null;
+  drag(e, (dx, dy, ev, p) => {
+    if (cut.shape === 'lasso') {
+      points.push({ x: Math.round(p.x), y: Math.round(p.y) });
+      const xs = points.map(q => q.x), ys = points.map(q => q.y);
+      rect = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    } else {
+      let w = Math.abs(dx), ht = Math.abs(dy);
+      if (cut.shape === 'circle' || ev.shiftKey) w = ht = Math.max(w, ht);
+      rect = { x: Math.round(dx < 0 ? start.x - w : start.x), y: Math.round(dy < 0 ? start.y - ht : start.y), w: Math.round(w), h: Math.round(ht) };
+    }
+    const svg = $('#overlay');
+    svg.innerHTML = `<svg viewBox="0 0 ${R.W} ${R.H}" width="100%" height="100%" style="overflow:visible"><path d="${cutD(cut.shape, rect, points)}" fill="#6c8cff33" stroke="#ff3d81" stroke-width="2" stroke-dasharray="7 5" vector-effect="non-scaling-stroke"/></svg>`;
+  }, () => {
+    if (rect && rect.w >= 10 && rect.h >= 10) doCut(cut.shape, rect, points).catch(err => { console.error(err); alert('Не удалось вырезать: ' + err.message); });
+    else renderOverlay();
+  });
+}
+
+// Из какой картинки резать: из той, что под серединой рамки; уже вырезанные куски — в последнюю очередь
+function cutSource(rect) {
+  const cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+  const under = [...slide().elements].reverse().filter(e => {
+    if (e.type !== 'image' || !deck.assets[e.asset]) return false;
+    const a = -e.rot * Math.PI / 180, dx = cx - e.x - e.w / 2, dy = cy - e.y - e.h / 2;
+    return Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) <= e.w / 2 && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) <= e.h / 2;
+  });
+  return under.find(e => !e.cut) || under[0];
+}
+
+async function doCut(shape, rect, points) {
+  const s = slide(), source = cutSource(rect);
+  if (!source) {
+    renderOverlay();
+    alert('Под рамкой нет картинки. Сначала добавьте её: кнопкой «Картинка», через Ctrl+V или откройте PPTX из NotebookLM.');
+    return;
+  }
+  const url = deck.assets[source.asset];
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const nw = img.naturalWidth || source.w, nh = img.naturalHeight || source.h;
+  const k = Math.min(source.w / nw, source.h / nh), dw = nw * k, dh = nh * k; // картинка вписана в рамку объекта
+  const cx = source.x + source.w / 2, cy = source.y + source.h / 2, turn = source.rot * Math.PI / 180;
+  const path = new Path2D(cutD(shape, rect, points));
+
+  const res = Math.min(Math.max(1, 1 / k), 4096 / Math.max(rect.w, rect.h));
+  const piece = document.createElement('canvas');
+  piece.width = Math.max(1, Math.round(rect.w * res));
+  piece.height = Math.max(1, Math.round(rect.h * res));
+  const pc = piece.getContext('2d');
+  pc.setTransform(piece.width / rect.w, 0, 0, piece.height / rect.h, -rect.x * piece.width / rect.w, -rect.y * piece.height / rect.h);
+  pc.clip(path);
+  pc.translate(cx, cy);
+  pc.rotate(turn);
+  pc.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+  const asset = uid();
+  deck.assets[asset] = piece.toDataURL('image/png');
+
+  if (cut.patch) {
+    const base = document.createElement('canvas');
+    base.width = nw; base.height = nh;
+    const bc = base.getContext('2d', { willReadFrequently: true });
+    bc.drawImage(img, 0, 0, nw, nh);
+    const pixels = bc.getImageData(0, 0, nw, nh).data;
+    bc.translate(nw / 2, nh / 2);
+    bc.scale(1 / k, 1 / k);
+    bc.rotate(-turn);
+    bc.translate(-cx, -cy);
+    // Цвет заплатки — средний (медианный) по краю вокруг рамки
+    const m = bc.getTransform(), samples = [];
+    for (let i = 0; i < 40; i++) {
+      const t = i / 39, x0 = rect.x - 4, x1 = rect.x + rect.w + 4, y0 = rect.y - 4, y1 = rect.y + rect.h + 4;
+      for (const [x, y] of [[x0 + (x1 - x0) * t, y0], [x0 + (x1 - x0) * t, y1], [x0, y0 + (y1 - y0) * t], [x1, y0 + (y1 - y0) * t]]) {
+        const q = m.transformPoint({ x, y }), px = Math.round(q.x), py = Math.round(q.y);
+        if (px >= 0 && py >= 0 && px < nw && py < nh) samples.push(pixels.subarray((py * nw + px) * 4, (py * nw + px) * 4 + 4));
+      }
+    }
+    const median = c => samples.map(p => p[c]).sort((a, b) => a - b)[samples.length >> 1] ?? 255;
+    if (median(3) < 128) bc.globalCompositeOperation = 'destination-out';
+    bc.fillStyle = bc.strokeStyle = median(3) < 128 ? '#000' : `rgb(${median(0)}, ${median(1)}, ${median(2)})`;
+    bc.lineWidth = 3;
+    bc.fill(path);
+    bc.stroke(path);
+    const patched = uid();
+    deck.assets[patched] = url.startsWith('data:image/jpeg') ? base.toDataURL('image/jpeg', .92) : base.toDataURL('image/png');
+    source.asset = patched;
+  }
+
+  const el = makeElement('image', { asset, x: rect.x, y: rect.y, w: rect.w, h: rect.h, cut: true });
+  let above = s.elements.indexOf(source) + 1;
+  while (s.elements[above]?.cut) above++; // новый кусок ложится поверх вырезанных раньше
+  s.elements.splice(above, 0, el);
+  setCut(false);
+  selId = el.id;
+  tab = 'anim';
+  commit();
+}
+
+/* ============================================================
+   Открытие PPTX (например, из NotebookLM): берём картинки и простой текст
+   ============================================================ */
+async function unzip(buffer) {
+  const view = new DataView(buffer), bytes = new Uint8Array(buffer);
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error('это не файл PPTX');
+  const files = new Map();
+  let at = view.getUint32(end + 16, true);
+  for (let i = view.getUint16(end + 10, true); i > 0; i--) {
+    const method = view.getUint16(at + 10, true), size = view.getUint32(at + 20, true), local = view.getUint32(at + 42, true);
+    const nameLength = view.getUint16(at + 28, true);
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const data = bytes.subarray(start, start + size);
+    files.set(name, async () => method === 0 ? data
+      : new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return files;
+}
+
+async function importPptx(file) {
+  const files = await unzip(await file.arrayBuffer());
+  const doc = async path => files.has(path) ? new DOMParser().parseFromString(new TextDecoder().decode(await files.get(path)()), 'application/xml') : null;
+  const all = (node, name) => [...node.getElementsByTagNameNS('*', name)];
+  const one = (node, name) => node.getElementsByTagNameNS('*', name)[0];
+  const rid = (node, name) => node.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', name);
+  const linksOf = async path => {
+    const cutAt = path.lastIndexOf('/');
+    const xmlDoc = await doc(`${path.slice(0, cutAt)}/_rels/${path.slice(cutAt + 1)}.rels`);
+    const resolve = t => new URL(t, 'http://z/' + path).pathname.slice(1);
+    return new Map(xmlDoc ? all(xmlDoc, 'Relationship').map(r => [r.getAttribute('Id'), resolve(r.getAttribute('Target'))]) : []);
+  };
+
+  const presentation = await doc('ppt/presentation.xml');
+  if (!presentation) throw new Error('это не файл PowerPoint');
+  const size = one(presentation, 'sldSz');
+  const cx = +size.getAttribute('cx'), cy = +size.getAttribute('cy');
+  const k = Math.min(R.W / cx, R.H / cy), left = (R.W - cx * k) / 2, top = (R.H - cy * k) / 2;
+  const slideLinks = await linksOf('ppt/presentation.xml');
+  const assets = {}, byPath = new Map();
+
+  async function asset(path) {
+    if (byPath.has(path)) return byPath.get(path);
+    const type = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', svg: 'svg+xml', bmp: 'bmp' }[path.split('.').pop().toLowerCase()];
+    if (!type || !files.has(path)) return null;
+    const blob = new Blob([await files.get(path)()], { type: 'image/' + type });
+    const data = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(blob); });
+    const id = uid();
+    assets[id] = data;
+    byPath.set(path, id);
+    return id;
+  }
+  const box = node => {
+    const xfrm = one(node, 'xfrm'), off = xfrm && one(xfrm, 'off'), ext = xfrm && one(xfrm, 'ext');
+    if (!off || !ext) return null;
+    return { x: left + off.getAttribute('x') * k, y: top + off.getAttribute('y') * k, w: ext.getAttribute('cx') * k, h: ext.getAttribute('cy') * k, rot: (+xfrm.getAttribute('rot') || 0) / 60000 };
+  };
+
+  const slides = [];
+  for (const entry of all(presentation, 'sldId')) {
+    const path = slideLinks.get(rid(entry, 'id'));
+    const xmlDoc = await doc(path);
+    if (!xmlDoc) continue;
+    const links = await linksOf(path);
+    const s = newSlide();
+    s.transition = 'none';
+    const addPicture = async (node, place) => {
+      const blip = one(node, 'blip');
+      const id = blip && await asset(links.get(rid(blip, 'embed')) || '');
+      if (id && place) s.elements.push(makeElement('image', { ...place, asset: id }));
+    };
+    const bg = one(xmlDoc, 'bg');
+    if (bg) {
+      await addPicture(bg, { x: left, y: top, w: cx * k, h: cy * k });
+      const color = one(bg, 'srgbClr');
+      if (color) s.bg = '#' + color.getAttribute('val');
+    }
+    const tree = one(xmlDoc, 'spTree');
+    for (const node of tree ? all(tree, '*').filter(n => n.localName === 'pic' || n.localName === 'sp') : []) {
+      const place = box(node);
+      if (node.localName === 'pic' || one(node, 'blip')) { await addPicture(node, place); continue; }
+      const text = all(node, 'p').map(p => all(p, 't').map(t => t.textContent).join('')).join('\n').trim();
+      if (!text || !place) continue;
+      const run = one(node, 'rPr'), color = run && one(run, 'srgbClr');
+      s.elements.push(makeElement('text', { ...place, text, size: run?.getAttribute('sz') ? run.getAttribute('sz') / 100 * 12700 * k : 28, color: color ? '#' + color.getAttribute('val') : '#1c2030', align: 'left' }));
+    }
+    slides.push(s);
+  }
+  return normalizeDeck({ name: file.name.replace(/\.pptx$/i, ''), slides, assets });
+}
+
 /* ---------- мышь на холсте ---------- */
 const point = e => {
   const r = $('#canvasWrap').getBoundingClientRect();
   return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
 };
-function drag(e, onMove) {
+function drag(e, onMove, onUp) {
   const start = point(e);
   const move = ev => { const p = point(ev); onMove(p.x - start.x, p.y - start.y, ev, p); };
   const up = () => {
@@ -1071,6 +1327,7 @@ function drag(e, onMove) {
     removeEventListener('pointercancel', up);
     // Простой клик не должен перерисовывать холст, иначе не сработает двойной клик
     if (snapshot() !== lastSnap) commit();
+    onUp?.();
   };
   addEventListener('pointermove', move);
   addEventListener('pointerup', up);
@@ -1099,6 +1356,7 @@ function updateDragged(el) {
 
 $('#canvasWrap').addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
+  if (cut.on) { document.activeElement.blur(); startCut(e); return; }
   if (editing) {
     if (e.target.closest('[contenteditable]')) return;
     document.activeElement.blur();
@@ -1162,7 +1420,7 @@ $('#canvasWrap').addEventListener('pointerdown', e => {
 
 $('#canvasWrap').addEventListener('dblclick', e => {
   const node = e.target.closest('#canvas .el');
-  if (!node || editing) return;
+  if (!node || editing || cut.on) return;
   const el = slide().elements.find(x => x.id === node.dataset.id);
   if (el.type !== 'text' && !R.TEXT_AREA[el.type]) return;
   const current = $(`#canvas .el[data-id="${CSS.escape(el.id)}"] .txt`);
@@ -1206,6 +1464,7 @@ function preview() {
 
 function startShow(from) {
   stopPreview();
+  if (cut.on) setCut(false);
   document.activeElement.blur();
   $('#show').classList.add('open');
   show = R.createShow(deck, $('#show'), from);
@@ -1760,13 +2019,19 @@ $('#bNew').onclick = () => {
   if (!confirm('Создать новую презентацию? Текущая будет заменена — сохраните её в файл, если она нужна.')) return;
   loadDeck({ name: 'Новая презентация', slides: [newSlide()], assets: {} });
 };
+$('#bCut').onclick = () => setCut(!cut.on);
 $('#bOpen').onclick = () => $('#fOpen').click();
 $('#fOpen').onchange = async e => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
-  try { loadDeck(normalizeDeck(JSON.parse(await file.text()))); }
-  catch (err) { alert('Не удалось открыть файл: ' + err.message); }
+  try {
+    if (/\.pptx$/i.test(file.name)) {
+      status('Открываю PPTX…');
+      const loaded = await importPptx(file);
+      if (confirm(`Заменить текущую презентацию на «${loaded.name}» (слайдов: ${loaded.slides.length})? Текущую сначала сохраните, если она нужна.`)) loadDeck(loaded);
+    } else loadDeck(normalizeDeck(JSON.parse(await file.text())));
+  } catch (err) { alert('Не удалось открыть файл: ' + err.message); }
 };
 $('#bSave').onclick = () => download(fileName() + '.json', JSON.stringify(usedDeck()), 'application/json');
 $('#bExport').onclick = exportHtml;
@@ -1780,6 +2045,7 @@ addEventListener('keydown', e => {
   if (show) { if (e.key === 'Escape') stopShow(); return; }
   if (e.key === 'F5') { e.preventDefault(); startShow(e.shiftKey ? cur : 0); return; }
   if (editing) { if (e.key === 'Escape') document.activeElement.blur(); return; }
+  if (cut.on && e.key === 'Escape') { setCut(false); return; }
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
   const mod = e.ctrlKey || e.metaKey;
   const code = e.code; // не зависит от раскладки клавиатуры
