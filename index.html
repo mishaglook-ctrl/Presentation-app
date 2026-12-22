@@ -74,6 +74,7 @@
   .row > label { color:var(--muted); }
   .btns { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:6px; }
   .btns button { flex:1; }
+  .check { display:block; margin-bottom:6px; color:var(--muted); cursor:pointer; }
   .swatches { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; }
   .swatches button { width:22px; height:22px; padding:0; }
   .swatches button.on { outline:2px solid #fff; outline-offset:1px; }
@@ -1046,8 +1047,10 @@ function panelAnim(p) {
       const options = EFFECTS[kind].filter(e => e[0] !== 'typewriter' || el.type === 'text');
       const sel = h('select', {}, h('option', { value: '', textContent: '＋ выбрать…' }), ...options.map(([v, t]) => h('option', { value: v, textContent: t })));
       sel.onchange = () => {
-        const a = makeAnim(el.id, kind, sel.value);
-        s.anims.push(a);
+        // Появление начинается само после перехода на слайд, остальное — по клику
+        const a = makeAnim(el.id, kind, sel.value, kind === 'in' ? { trigger: 'after' } : {});
+        const firstClick = kind === 'in' ? s.anims.findIndex(x => x.trigger === 'click') : -1;
+        s.anims.splice(firstClick < 0 ? s.anims.length : firstClick, 0, a);
         animId = a.id;
         commit();
         if (a.effect !== 'move') preview();
@@ -1258,6 +1261,36 @@ function groupControls(p, el) {
   if (!groupIds().length) p.append(h('p', { className: 'hint', textContent: 'Или Shift+клик по другому предмету.' }));
 }
 
+/* ---------- как запускаются появления после перехода на слайд ---------- */
+const IN_MODES = [['seq', 'Сами по очереди'], ['all', 'Сами все вместе'], ['click', 'По клику']];
+let inEverywhere = true;
+function inMode(s) {
+  const ins = s.anims.filter(a => a.kind === 'in');
+  if (!ins.length) return '';
+  if (ins.every(a => a.trigger === 'click')) return 'click';
+  const first = s.anims.slice(0, ins.length).every(a => a.kind === 'in') && ins[0].trigger !== 'click';
+  if (!first) return '';
+  return ins.slice(1).every(a => a.trigger === 'after') ? 'seq' : ins.slice(1).every(a => a.trigger === 'with') ? 'all' : '';
+}
+function setInMode(s, mode) {
+  const ins = s.anims.filter(a => a.kind === 'in');
+  ins.forEach((a, i) => { a.trigger = mode === 'click' ? 'click' : mode === 'all' && i ? 'with' : 'after'; });
+  // Чтобы появления шли сразу после перехода, они должны стоять раньше всех кликов
+  if (mode !== 'click') s.anims = [...ins, ...s.anims.filter(a => a.kind !== 'in')];
+}
+function inControls(p, s) {
+  const has = x => x.anims.some(a => a.kind === 'in');
+  const everywhere = h('input', { type: 'checkbox', checked: inEverywhere });
+  everywhere.onchange = () => { inEverywhere = everywhere.checked; renderPanel(); };
+  const targets = inEverywhere ? deck.slides.filter(has) : [s].filter(has);
+  p.append(title('Появление после перехода'), buttons(...IN_MODES.map(([mode, name]) => {
+    const b = button(name, () => { targets.forEach(x => setInMode(x, mode)); commit(); }, inMode(s) === mode ? 'on' : '');
+    b.disabled = !targets.length;
+    return b;
+  })), h('label', { className: 'check' }, everywhere, ' На всех слайдах'));
+  if (!targets.length) p.append(h('p', { className: 'hint', textContent: 'Сначала добавьте предмету появление на вкладке «Анимации».' }));
+}
+
 function panelSlide(p) {
   const s = slide();
   p.append(title('Фон'),
@@ -1266,8 +1299,9 @@ function panelSlide(p) {
     buttons(button('Фон на все слайды', () => { deck.slides.forEach(x => { x.bg = s.bg; x.bg2 = s.bg2; }); commit(); })),
     title('Переход к этому слайду'),
     row('Эффект', field(s, 'transition', 'select', { options: TRANSITION_NAMES })),
-    buttons(button('Переход на все слайды', () => { deck.slides.forEach(x => { x.transition = s.transition; }); commit(); })),
-    title('Управление показом'),
+    buttons(button('Переход на все слайды', () => { deck.slides.forEach(x => { x.transition = s.transition; }); commit(); })));
+  inControls(p, s);
+  p.append(title('Управление показом'),
     h('p', { className: 'hint', textContent: 'Дальше: клик, →, пробел. Назад: ←. Выход: Esc.' }));
 }
 
