@@ -1731,12 +1731,23 @@ function loadDeck(d) {
 }
 
 /* ---------- кнопки и клавиатура ---------- */
-document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addElement(makeElement(b.dataset.add, b.dataset.add === 'text' && isDark(slide().bg) ? { color: '#ffffff' } : {})));
+const PALETTE = ['#6c8cff', '#ff5d73', '#2ec4b6', '#ffd23f', '#4cd97b', '#ff9f43', '#b36bff', '#ff3d81'];
+// Новая фигура берёт следующий ещё не занятый на слайде цвет; на светлом фоне текст внутри тёмный
+function addShape(type) {
+  const taken = slide().elements.map(e => e.fill);
+  const fill = PALETTE.find(c => !taken.includes(c)) || PALETTE[taken.length % PALETTE.length];
+  const n = parseInt(fill.slice(1), 16);
+  const light = (n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114 > 170;
+  addElement(makeElement(type, { fill, ...(light && type !== 'line' ? { color: '#1c2030' } : {}) }));
+}
+document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => b.dataset.add === 'text'
+  ? addElement(makeElement('text', isDark(slide().bg) ? { color: '#ffffff' } : {}))
+  : addShape(b.dataset.add));
 function isDark(hex) {
   const n = parseInt(hex.slice(1), 16);
   return ((n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114) < 128;
 }
-$('#addShape').onchange = e => { if (e.target.value) addElement(makeElement(e.target.value)); e.target.value = ''; e.target.blur(); };
+$('#addShape').onchange = e => { if (e.target.value) addShape(e.target.value); e.target.value = ''; e.target.blur(); };
 $('#bImage').onclick = () => $('#fImage').click();
 $('#fImage').onchange = e => { addImage(e.target.files[0]); e.target.value = ''; };
 $('#bEmoji').onclick = () => {
