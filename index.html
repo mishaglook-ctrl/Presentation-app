@@ -307,6 +307,37 @@ function createRuntime() {
     };
   }
 
+  // Только обычные адреса: сайт, почта, телефон. Скрипты (javascript:) не проходят
+  function safeUrl(text) {
+    let url = String(text || '').trim();
+    if (!url) return '';
+    if (/^[^\s\/:@]+@[^\s\/:@]+\.[^\s\/:@]+$/.test(url)) url = 'mailto:' + url;
+    else if (!/^(https?|mailto|tel):/i.test(url)) url = 'https://' + url;
+    try { return new URL(url).href; } catch { return ''; }
+  }
+  function openUrl(url) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.rel = 'noopener noreferrer';
+    if (/^https?:/i.test(url)) a.target = '_blank';
+    a.click();
+  }
+  // Клик по предмету со ссылкой открывает её и не листает слайд
+  function attachLinks(elements, nodeOf) {
+    for (const el of elements) {
+      const url = safeUrl(el.link);
+      if (!url) continue;
+      const node = nodeOf(el);
+      node.style.cursor = 'pointer';
+      node.title = url;
+      node.addEventListener('click', e => {
+        if (getComputedStyle(node.firstChild).visibility === 'hidden') return; // ещё не появился
+        e.stopPropagation();
+        openUrl(url);
+      });
+    }
+  }
+
   function attachHover(elements, nodeOf) {
     const groups = new Map();
     for (const el of elements) {
@@ -404,6 +435,7 @@ function createRuntime() {
         this.items.set(el.id, item);
       }
       attachHover(slide.elements, el => this.items.get(el.id).node);
+      attachLinks(slide.elements, el => this.items.get(el.id).node);
     }
     get hasNext() { return this.done < this.steps.length; }
 
@@ -577,7 +609,7 @@ function createRuntime() {
     return api;
   }
 
-  return { W, H, SHAPES, TEXT_AREA, hoverAnimation, swapAnimation, renderSlide, SlidePlayer, createShow, buildSteps };
+  return { W, H, SHAPES, TEXT_AREA, safeUrl, openUrl, hoverAnimation, swapAnimation, renderSlide, SlidePlayer, createShow, buildSteps };
 }
 
 /* ============================================================
@@ -611,7 +643,7 @@ const effectName = a => (EFFECTS[a.kind].find(e => e[0] === a.effect) || ['', a.
 const newSlide = (bg = '#ffffff') => ({ id: uid(), bg, bg2: '', transition: 'fade', elements: [], anims: [] });
 
 function makeElement(type, extra = {}) {
-  const el = { id: uid(), type, x: 440, y: 260, w: 400, h: 200, rot: 0, opacity: 1, hover: '', hoverLoop: false, group: '' };
+  const el = { id: uid(), type, x: 440, y: 260, w: 400, h: 200, rot: 0, opacity: 1, hover: '', hoverLoop: false, group: '', link: '' };
   if (type === 'image') Object.assign(el, { cut: false, hoverImage: '' });
   if (type === 'text') Object.assign(el, { text: 'Текст', size: 48, color: '#1c2030', align: 'center', font: FONTS[0][0], bold: false, italic: false, bg: '', radius: 0, h: 100, y: 310 });
   else if (type === 'image') Object.assign(el, { asset: '', radius: 0 });
@@ -967,6 +999,7 @@ function panelDesign(p) {
     if (el.type === 'rect') p.append(row('Скругление', field(el, 'radius', 'number', { min: 0 })));
     if (R.TEXT_AREA[el.type]) p.append(title('Текст внутри'), ...textControls(), h('p', { className: 'hint', textContent: 'Можно и двойным кликом по фигуре.' }));
   }
+  linkControls(p, el);
   p.append(title('Положение'),
     row('X', field(el, 'x', 'number')), row('Y', field(el, 'y', 'number')),
     row('Ширина', field(el, 'w', 'number', { min: 10 })), row('Высота', field(el, 'h', 'number', { min: 10 })),
@@ -1065,6 +1098,21 @@ function tryHover(el) {
     const anims = [R.hoverAnimation(node, { ...member, hoverLoop: false }), R.swapAnimation(node)];
     setTimeout(() => anims.forEach(a => a?.cancel()), 1800);
   }
+}
+
+/* ---------- ссылка по клику ---------- */
+function linkControls(p, el) {
+  const input = field(el, 'link', 'text', { placeholder: 'например, youtube.com' });
+  input.id = 'linkField';
+  const note = h('p', { className: 'hint' });
+  const explain = () => {
+    note.textContent = !el.link.trim() ? 'Откроется по клику во время показа.'
+      : R.safeUrl(el.link) ? 'Откроется: ' + R.safeUrl(el.link) : 'Это не похоже на адрес — проверьте.';
+  };
+  input.addEventListener('input', explain);
+  explain();
+  p.append(title('Ссылка по клику'), row('Адрес', input), note,
+    buttons(button('↗ Открыть', () => { const url = R.safeUrl(el.link); if (url) R.openUrl(url); })));
 }
 
 /* ---------- цвета фигур ---------- */
@@ -1491,7 +1539,7 @@ async function importPptx(file) {
     const cutAt = path.lastIndexOf('/');
     const xmlDoc = await doc(`${path.slice(0, cutAt)}/_rels/${path.slice(cutAt + 1)}.rels`);
     const resolve = t => new URL(t, 'http://z/' + path).pathname.slice(1);
-    return new Map(xmlDoc ? all(xmlDoc, 'Relationship').map(r => [r.getAttribute('Id'), resolve(r.getAttribute('Target'))]) : []);
+    return new Map(xmlDoc ? all(xmlDoc, 'Relationship').map(r => [r.getAttribute('Id'), r.getAttribute('TargetMode') === 'External' ? r.getAttribute('Target') : resolve(r.getAttribute('Target'))]) : []);
   };
 
   // Файл, сохранённый этим приложением и не изменённый с тех пор, восстанавливается полностью
@@ -1537,10 +1585,15 @@ async function importPptx(file) {
     const links = await linksOf(path);
     const s = newSlide();
     s.transition = 'none';
+    const clickUrl = node => {
+      const hl = one(node, 'hlinkClick');
+      const url = hl && links.get(rid(hl, 'id'));
+      return /^(https?|mailto|tel):/i.test(url || '') ? url : '';
+    };
     const addPicture = async (node, place) => {
       const blip = one(node, 'blip');
       const id = blip && await asset(links.get(rid(blip, 'embed')) || '');
-      if (id && place) s.elements.push(makeElement('image', { ...place, asset: id }));
+      if (id && place) s.elements.push(makeElement('image', { ...place, asset: id, link: clickUrl(node) }));
     };
     const bg = one(xmlDoc, 'bg');
     if (bg) {
@@ -1555,7 +1608,7 @@ async function importPptx(file) {
       const text = all(node, 'p').map(p => all(p, 't').map(t => t.textContent).join('')).join('\n').trim();
       if (!text || !place) continue;
       const run = one(node, 'rPr'), color = run && one(run, 'srgbClr');
-      s.elements.push(makeElement('text', { ...place, text, size: run?.getAttribute('sz') ? run.getAttribute('sz') / 100 * 12700 * k : 28, color: color ? '#' + color.getAttribute('val') : '#1c2030', align: 'left' }));
+      s.elements.push(makeElement('text', { ...place, text, link: clickUrl(node), size: run?.getAttribute('sz') ? run.getAttribute('sz') / 100 * 12700 * k : 28, color: color ? '#' + color.getAttribute('val') : '#1c2030', align: 'left' }));
     }
     slides.push(s);
   }
@@ -1783,7 +1836,7 @@ const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships
 const PML = 'application/vnd.openxmlformats-officedocument.presentationml.';
 const xml = s => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]/gu, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const rels = list => XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-  list.map(([type, target], i) => `<Relationship Id="rId${i + 1}" Type="${type.includes(':') ? type : REL + type}" Target="${target}"/>`).join('') + '</Relationships>';
+  list.map(([type, target, external], i) => `<Relationship Id="rId${i + 1}" Type="${type.includes(':') ? type : REL + type}" Target="${external ? xml(target) : target}"${external ? ' TargetMode="External"' : ''}/>`).join('') + '</Relationships>';
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
 function crc32(data) {
@@ -2139,10 +2192,10 @@ function zoneXml(id, x, y, w, ht, link = '') {
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="zone ${id}">${link}</p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(x, y, w, ht, 0)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${solid('#000000', 0)}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>`;
 }
 // Зона вокруг активного предмета с запасом, чтобы дрожание не вызывало мигания
-function keeperXml(el, id) {
+function keeperXml(el, id, click) {
   const a = el.rot * Math.PI / 180, cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
   const w = (el.w * cos + el.h * sin) * 1.15 + 40, ht = (el.w * sin + el.h * cos) * 1.15 + 40;
-  return zoneXml(id, el.x + el.w / 2 - w / 2, el.y + el.h / 2 - ht / 2, w, ht);
+  return zoneXml(id, el.x + el.w / 2 - w / 2, el.y + el.h / 2 - ht / 2, w, ht, click);
 }
 
 /* ---------- сборка файла ---------- */
@@ -2187,6 +2240,14 @@ async function buildPptx(data) {
       if (!jumps.has(target)) jumps.set(target, 'rId' + links.push(['slide', `slide${pages.indexOf(target) + 1}.xml`]));
       return `<a:hlinkHover r:id="${jumps.get(target)}" action="ppaction://hlinksldjump"/>`;
     };
+    // Обычная ссылка по клику
+    const clicks = new Map();
+    const clickLink = el => {
+      const url = R.safeUrl(el.link);
+      if (!url) return '';
+      if (!clicks.has(url)) clicks.set(url, 'rId' + links.push(['hyperlink', url, true]));
+      return `<a:hlinkClick r:id="${clicks.get(url)}"/>`;
+    };
     const back = page.back ? hoverLink(page.back) : '';
     if (back) shapes += zoneXml(1000, 0, 0, R.W, R.H, back);
     // Кладёт картинку в файл и связывает со слайдом
@@ -2211,9 +2272,11 @@ async function buildPptx(data) {
       const id = ids.size + 2;
       ids.set(el.id, id);
       const target = page.links?.get(el.id);
-      shapes += shapeXml(el, id, image, target && target !== page ? hoverLink(target) : back);
+      // Порядок в файле важен: сначала клик, потом наведение
+      shapes += shapeXml(el, id, image, clickLink(el) + (target && target !== page ? hoverLink(target) : back));
     }
-    page.active?.forEach((el, n) => { shapes += keeperXml(el, 1001 + n); });
+    // Зона удержания лежит поверх предмета, поэтому ссылка нужна и на ней
+    page.active?.forEach((el, n) => { shapes += keeperXml(el, 1001 + n, clickLink(el)); });
     const bg = s.bg2 ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${clr(s.bg)}</a:gs><a:gs pos="100000">${clr(s.bg2)}</a:gs></a:gsLst><a:lin ang="2700000" scaled="0"/></a:gradFill>` : solid(s.bg);
     const anims = s.anims.filter(a => ids.has(a.elId));
     files.push([`ppt/slides/slide${n}.xml`, XML + `<p:sld ${NS}${page.hidden ? ' show="0"' : ''}><p:cSld><p:bg><p:bgPr>${bg}<a:effectLst/></p:bgPr></p:bg><p:spTree>${EMPTY_TREE}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` +
