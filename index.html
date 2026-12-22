@@ -89,6 +89,7 @@
 <div id="app">
   <header>
     <input id="deckName" aria-label="Название презентации">
+    <button id="bOpen" class="primary" title="Загрузить презентацию: PDF или PPTX (например, из NotebookLM) или проект .json. Файл можно и перетащить в окно">📂 Загрузить</button>
     <button id="bUndo" title="Отменить (Ctrl+Z)">↶</button>
     <button id="bRedo" title="Повторить (Ctrl+Shift+Z)">↷</button>
     <span class="sep"></span>
@@ -108,10 +109,8 @@
     <button id="bCut" title="Вырезать кусок картинки, чтобы анимировать его отдельно">✂ Вырезать</button>
     <span class="spacer"></span>
     <button id="bNew" title="Новая презентация">Новая</button>
-    <button id="bOpen" title="Открыть проект (.json) или презентацию PowerPoint (.pptx), например из NotebookLM">Открыть</button>
-    <button id="bSave" title="Сохранить файл проекта (.json)">Сохранить</button>
+    <button id="bSave" title="Сохранить в PowerPoint (.pptx) с анимациями — этот файл можно снова открыть здесь (Ctrl+S)">💾 Сохранить PPTX</button>
     <button id="bExport" title="Скачать показ одним HTML-файлом">⬇ HTML</button>
-    <button id="bPptx" title="Скачать презентацию PowerPoint с анимациями">⬇ PPTX</button>
     <button id="bPreview">▷ Слайд</button>
     <button id="bShow" class="primary" title="F5">▶ Показ</button>
   </header>
@@ -133,7 +132,7 @@
 <div id="show"></div>
 <button id="showClose">✕ Esc</button>
 <input type="file" id="fImage" accept="image/*" hidden>
-<input type="file" id="fOpen" accept=".json,.pptx,application/json" hidden>
+<input type="file" id="fOpen" accept=".pdf,.pptx,.json,application/pdf,application/json" hidden>
 
 <script>
 'use strict';
@@ -1235,8 +1234,10 @@ async function unzip(buffer) {
     const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     const data = bytes.subarray(start, start + size);
-    files.set(name, async () => method === 0 ? data
-      : new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+    const read = async () => method === 0 ? data
+      : new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    read.sum = view.getUint32(at + 16, true);
+    files.set(name, read);
     at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
   }
   return files;
@@ -1244,6 +1245,12 @@ async function unzip(buffer) {
 
 async function importPptx(file) {
   const files = await unzip(await file.arrayBuffer());
+  async function dataUrl(path) {
+    const type = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', svg: 'svg+xml', bmp: 'bmp' }[path.split('.').pop().toLowerCase()];
+    if (!type || !files.has(path)) return null;
+    const blob = new Blob([await files.get(path)()], { type: 'image/' + type });
+    return new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(blob); });
+  }
   const doc = async path => files.has(path) ? new DOMParser().parseFromString(new TextDecoder().decode(await files.get(path)()), 'application/xml') : null;
   const all = (node, name) => [...node.getElementsByTagNameNS('*', name)];
   const one = (node, name) => node.getElementsByTagNameNS('*', name)[0];
@@ -1255,6 +1262,18 @@ async function importPptx(file) {
     return new Map(xmlDoc ? all(xmlDoc, 'Relationship').map(r => [r.getAttribute('Id'), resolve(r.getAttribute('Target'))]) : []);
   };
 
+  // Файл, сохранённый этим приложением и не изменённый с тех пор, восстанавливается полностью
+  const stored = (await doc('customXml/item1.xml'))?.documentElement;
+  const ours = stored?.namespaceURI === 'urn:slidemaker:project';
+  if (ours) {
+    const project = JSON.parse(stored.textContent);
+    if (project.sum === slideSum([...files].map(([name, read]) => [name, read.sum]))) {
+      const restored = {};
+      for (const [id, path] of Object.entries(project.assets)) if (files.has(path)) restored[id] = await dataUrl(path);
+      return normalizeDeck({ ...project, assets: restored });
+    }
+  }
+
   const presentation = await doc('ppt/presentation.xml');
   if (!presentation) throw new Error('это не файл PowerPoint');
   const size = one(presentation, 'sldSz');
@@ -1265,10 +1284,8 @@ async function importPptx(file) {
 
   async function asset(path) {
     if (byPath.has(path)) return byPath.get(path);
-    const type = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', svg: 'svg+xml', bmp: 'bmp' }[path.split('.').pop().toLowerCase()];
-    if (!type || !files.has(path)) return null;
-    const blob = new Blob([await files.get(path)()], { type: 'image/' + type });
-    const data = await new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(blob); });
+    const data = await dataUrl(path);
+    if (!data) return null;
     const id = uid();
     assets[id] = data;
     byPath.set(path, id);
@@ -1284,7 +1301,7 @@ async function importPptx(file) {
   for (const entry of all(presentation, 'sldId')) {
     const path = slideLinks.get(rid(entry, 'id'));
     const xmlDoc = await doc(path);
-    if (!xmlDoc) continue;
+    if (!xmlDoc || (ours && xmlDoc.documentElement.getAttribute('show') === '0')) continue; // скрытые копии для наведения
     const links = await linksOf(path);
     const s = newSlide();
     s.transition = 'none';
@@ -1310,7 +1327,9 @@ async function importPptx(file) {
     }
     slides.push(s);
   }
-  return normalizeDeck({ name: file.name.replace(/\.pptx$/i, ''), slides, assets });
+  const deckFromSlides = normalizeDeck({ name: file.name.replace(/\.pptx$/i, ''), slides, assets });
+  deckFromSlides.changedOutside = ours;
+  return deckFromSlides;
 }
 
 /* ---------- мышь на холсте ---------- */
@@ -1525,9 +1544,16 @@ const xml = s => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\uff
 const rels = list => XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
   list.map(([type, target], i) => `<Relationship Id="rId${i + 1}" Type="${type.includes(':') ? type : REL + type}" Target="${target}"/>`).join('') + '</Relationships>';
 
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+function crc32(data) {
+  let c = 0xffffffff;
+  for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+// Отпечаток слайдов: по нему видно, меняли ли файл после сохранения (например, в PowerPoint)
+const slideSum = entries => entries.filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).map(([name, sum]) => name + ':' + sum).sort().join();
+
 function zip(files) {
-  const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
-  const crc = d => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = table[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
   const enc = new TextEncoder(), parts = [], dir = [];
   let offset = 0;
   const record = (size, fields) => {
@@ -1537,7 +1563,7 @@ function zip(files) {
   };
   for (const [name, content] of files) {
     const data = typeof content === 'string' ? enc.encode(content) : content;
-    const n = enc.encode(name), sum = crc(data);
+    const n = enc.encode(name), sum = crc32(data);
     const common = at => [[at, 2, 20], [at + 2, 2, 0x800], [at + 8, 2, 0x21], [at + 10, 4, sum], [at + 14, 4, data.length], [at + 18, 4, data.length], [at + 22, 2, n.length]];
     const local = record(30, [[0, 4, 0x04034b50], ...common(4)]);
     dir.push(record(46, [[0, 4, 0x02014b50], [4, 2, 20], ...common(6), [42, 4, offset]]), n);
@@ -1962,13 +1988,20 @@ async function buildPptx(data) {
     ['ppt/presentation.xml', XML + `<p:presentation ${NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>` +
       pages.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 3}"/>`).join('') +
       `</p:sldIdLst><p:sldSz cx="${emu(R.W)}" cy="${emu(R.H)}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`],
-    ['ppt/_rels/presentation.xml.rels', rels([['slideMaster', 'slideMasters/slideMaster1.xml'], ['theme', 'theme/theme1.xml'], ...pages.map((_, i) => ['slide', `slides/slide${i + 1}.xml`])])],
+    ['ppt/_rels/presentation.xml.rels', rels([['slideMaster', 'slideMasters/slideMaster1.xml'], ['theme', 'theme/theme1.xml'], ...pages.map((_, i) => ['slide', `slides/slide${i + 1}.xml`]), ['customXml', '../customXml/item1.xml']])],
     ['ppt/theme/theme1.xml', themeXml()],
     ['ppt/slideMasters/slideMaster1.xml', XML + `<p:sldMaster ${NS}><p:cSld><p:spTree>${EMPTY_TREE}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`],
     ['ppt/slideMasters/_rels/slideMaster1.xml.rels', rels([['slideLayout', '../slideLayouts/slideLayout1.xml'], ['theme', '../theme/theme1.xml']])],
     ['ppt/slideLayouts/slideLayout1.xml', XML + `<p:sldLayout ${NS} type="blank" preserve="1"><p:cSld name="Пустой"><p:spTree>${EMPTY_TREE}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`],
     ['ppt/slideLayouts/_rels/slideLayout1.xml.rels', rels([['slideMaster', '../slideMasters/slideMaster1.xml']])]
   );
+  // Сам проект тоже кладём в файл, чтобы приложение открывало его без потерь
+  const project = {
+    name: data.name, slides: data.slides,
+    assets: Object.fromEntries([...media].map(([id, m]) => [id, 'ppt/media/' + m.file])),
+    sum: slideSum(files.filter(([name]) => name.startsWith('ppt/slides/')).map(([name, content]) => [name, crc32(new TextEncoder().encode(content))]))
+  };
+  files.push(['customXml/item1.xml', XML + `<project xmlns="urn:slidemaker:project">${xml(JSON.stringify(project))}</project>`]);
   return zip(files);
 }
 
@@ -1988,6 +2021,100 @@ function loadDeck(d) {
   scheduleSave();
   render();
 }
+
+/* ============================================================
+   Загрузка PDF (NotebookLM по умолчанию отдаёт его).
+   Для чтения PDF при первом открытии из интернета подгружается
+   библиотека pdf.js; её содержимое сверяется с контрольной суммой.
+   ============================================================ */
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
+const PDFJS_FILES = [
+  ['legacy/build/pdf.min.mjs', '522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42'],
+  ['legacy/build/pdf.worker.min.mjs', 'b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31']
+];
+let pdfLib = null;
+
+async function loadPdfJs() {
+  if (pdfLib) return pdfLib;
+  const urls = await Promise.all(PDFJS_FILES.map(async ([path, hash]) => {
+    let bytes;
+    try {
+      const response = await fetch(PDFJS + path);
+      if (!response.ok) throw new Error(response.status);
+      bytes = await response.arrayBuffer();
+    } catch {
+      throw new Error('чтобы открыть PDF, нужен интернет (или скачайте из NotebookLM вариант PPTX)');
+    }
+    const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+    if (sum !== hash) throw new Error('библиотека для чтения PDF скачалась с ошибкой');
+    return URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' }));
+  }));
+  const lib = await import(urls[0]);
+  lib.GlobalWorkerOptions.workerSrc = urls[1];
+  return (pdfLib = lib);
+}
+
+// Каждая страница PDF становится слайдом-картинкой
+async function importPdf(file) {
+  const lib = await loadPdfJs();
+  const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: PDFJS + 'cmaps/', cMapPacked: true, standardFontDataUrl: PDFJS + 'standard_fonts/', wasmUrl: PDFJS + 'wasm/' });
+  const slides = [], assets = {};
+  try {
+    const pdf = await task.promise;
+    for (let n = 1; n <= pdf.numPages; n++) {
+      status(`Загружаю PDF: страница ${n} из ${pdf.numPages}…`);
+      const page = await pdf.getPage(n);
+      const size = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(2560 / size.width, 1440 / size.height) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      await page.render({ canvas, viewport }).promise;
+      const id = uid();
+      assets[id] = canvas.toDataURL('image/jpeg', .92);
+      const k = Math.min(R.W / size.width, R.H / size.height), w = size.width * k, ht = size.height * k;
+      const s = newSlide();
+      s.transition = 'none';
+      s.elements.push(makeElement('image', { asset: id, x: (R.W - w) / 2, y: (R.H - ht) / 2, w, h: ht }));
+      slides.push(s);
+    }
+  } finally {
+    await task.destroy();
+  }
+  return normalizeDeck({ name: file.name.replace(/\.pdf$/i, ''), slides, assets });
+}
+
+async function openFile(file) {
+  const kind = /\.(pdf|pptx|json)$/i.exec(file.name)?.[1].toLowerCase();
+  if (!kind) {
+    if (file.type.startsWith('image/')) addImage(file);
+    else alert('Можно загрузить PDF, PPTX, проект .json или картинку.');
+    return;
+  }
+  try {
+    status('Загружаю…');
+    const loaded = kind === 'pdf' ? await importPdf(file) : kind === 'pptx' ? await importPptx(file) : normalizeDeck(JSON.parse(await file.text()));
+    status('');
+    const warning = loaded.changedOutside ? 'Файл меняли в другой программе, поэтому анимации не перенесутся: будут только картинки и тексты.\n\n' : '';
+    delete loaded.changedOutside;
+    if (confirm(warning + `Заменить текущую презентацию на «${loaded.name}» (слайдов: ${loaded.slides.length})? Текущую сначала сохраните, если она нужна.`)) {
+      if (cut.on) setCut(false);
+      loadDeck(loaded);
+    }
+  } catch (err) {
+    status('');
+    console.error(err);
+    alert('Не удалось открыть файл: ' + err.message);
+  }
+}
+// Файл можно просто перетащить в окно
+addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+addEventListener('drop', e => {
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  e.preventDefault();
+  if (!show) openFile(file);
+});
 
 /* ---------- кнопки и клавиатура ---------- */
 const PALETTE = ['#6c8cff', '#ff5d73', '#2ec4b6', '#ffd23f', '#4cd97b', '#ff9f43', '#b36bff', '#ff3d81'];
@@ -2021,21 +2148,13 @@ $('#bNew').onclick = () => {
 };
 $('#bCut').onclick = () => setCut(!cut.on);
 $('#bOpen').onclick = () => $('#fOpen').click();
-$('#fOpen').onchange = async e => {
+$('#fOpen').onchange = e => {
   const file = e.target.files[0];
   e.target.value = '';
-  if (!file) return;
-  try {
-    if (/\.pptx$/i.test(file.name)) {
-      status('Открываю PPTX…');
-      const loaded = await importPptx(file);
-      if (confirm(`Заменить текущую презентацию на «${loaded.name}» (слайдов: ${loaded.slides.length})? Текущую сначала сохраните, если она нужна.`)) loadDeck(loaded);
-    } else loadDeck(normalizeDeck(JSON.parse(await file.text())));
-  } catch (err) { alert('Не удалось открыть файл: ' + err.message); }
+  if (file) openFile(file);
 };
-$('#bSave').onclick = () => download(fileName() + '.json', JSON.stringify(usedDeck()), 'application/json');
+$('#bSave').onclick = exportPptx;
 $('#bExport').onclick = exportHtml;
-$('#bPptx').onclick = exportPptx;
 $('#bPreview').onclick = preview;
 $('#bShow').onclick = () => startShow(cur);
 $('#deckName').onchange = e => { deck.name = e.target.value; commit(false); };
@@ -2043,6 +2162,7 @@ document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b
 
 addEventListener('keydown', e => {
   if (show) { if (e.key === 'Escape') stopShow(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); exportPptx(); return; }
   if (e.key === 'F5') { e.preventDefault(); startShow(e.shiftKey ? cur : 0); return; }
   if (editing) { if (e.key === 'Escape') document.activeElement.blur(); return; }
   if (cut.on && e.key === 'Escape') { setCut(false); return; }
