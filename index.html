@@ -60,7 +60,8 @@
   #cutBar .hint { width:100%; text-align:center; }
   #canvas.cutting .el { cursor:crosshair; }
   #canvas.linking .el { cursor:copy; }
-  .box.member { border-style:dashed; border-color:#4cd97b; border-width:2px; }
+  .box.member { border-style:dashed; border-width:2.5px; }
+  .badge { position:absolute; left:-2px; top:-2px; min-width:18px; padding:0 4px; border-radius:0 0 6px 0; color:#fff; font-weight:700; font-size:12px; text-align:center; }
   #status { position:absolute; left:12px; bottom:8px; color:var(--muted); pointer-events:none; }
   aside { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
   .tabs { display:flex; padding:8px 8px 0; gap:4px; }
@@ -688,7 +689,7 @@ function normalizeDeck(d) {
 
 /* ---------- состояние ---------- */
 let deck = demoDeck();
-let linking = false;
+let linking = false, linkGroup = '';
 let cur = 0, selId = null, animId = null, tab = 'design', scale = 1, clipboard = null, editing = false;
 let undoStack = [], redoStack = [], lastSnap = '';
 const slide = () => deck.slides[cur];
@@ -793,10 +794,15 @@ function renderOverlay(guides = []) {
   const px = v => v * scale + 'px';
   for (const g of guides) div('guide', g.x !== undefined ? { left: px(g.x), top: 0, width: '1px', height: '100%' } : { top: px(g.y), left: 0, height: '1px', width: '100%' });
   const el = selected();
-  if (!el || editing || cut.on) return;
-  for (const m of membersOf(el)) if (m !== el) div('box member', { left: px(m.x), top: px(m.y), width: px(m.w), height: px(m.h), transform: `rotate(${m.rot}deg)` });
+  if (editing || cut.on) return;
+  if (linking || el?.group) {
+    for (const m of slide().elements.filter(e => e.group)) {
+      const mark = div('box member', { left: px(m.x), top: px(m.y), width: px(m.w), height: px(m.h), transform: `rotate(${m.rot}deg)`, borderColor: groupColor(m.group) });
+      div('badge', { background: groupColor(m.group) }, mark).textContent = groupNumber(m.group);
+    }
+  }
+  if (linking || !el) return;
   const box = div('box', { left: px(el.x), top: px(el.y), width: px(el.w), height: px(el.h), transform: `rotate(${el.rot}deg)` });
-  if (linking) return;
   const marks = [['nw', 0, 0], ['n', .5, 0], ['ne', 1, 0], ['e', 1, .5], ['se', 1, 1], ['s', .5, 1], ['sw', 0, 1], ['w', 0, .5]];
   for (const [dir, fx, fy] of marks) {
     const h = div('handle', { left: `calc(${fx * 100}% - 6px)`, top: `calc(${fy * 100}% - 6px)`, cursor: dir + '-resize' }, box);
@@ -846,7 +852,7 @@ function renderThumbs() {
   b.className = 'slidebtns';
   const btn = (label, title, fn, disabled) => {
     const x = document.createElement('button');
-    x.textContent = label; x.title = title; x.onclick = fn; x.disabled = !!disabled;
+    x.textContent = label; x.title = title; x.onclick = () => { if (linking) setLinking(false); fn(); }; x.disabled = !!disabled;
     b.appendChild(x);
   };
   btn('＋', 'Новый слайд', () => { const s = newSlide(slide().bg); s.bg2 = slide().bg2; deck.slides.splice(++cur, 0, s); selId = null; commit(); });
@@ -929,6 +935,7 @@ function panelDesign(p) {
   const el = selected();
   if (!el) {
     p.append(h('p', { className: 'hint', textContent: 'Выберите объект на слайде или добавьте новый с панели сверху. Двойной клик по тексту — редактирование. Картинку можно вставить из буфера (Ctrl+V).' }));
+    if (groupIds().length) groupControls(p, null);
     return;
   }
   const textControls = () => [
@@ -1119,7 +1126,17 @@ async function setHoverImage(el, file) {
   el.hoverImage = id;
 }
 
-/* ---------- группы: наводишь на один предмет — оживают все ---------- */
+/* ---------- группы: наводишь на один предмет — оживают все из его группы ---------- */
+// На слайде может быть сколько угодно групп, у каждой свой цвет, номер и эффект
+const GROUP_COLORS = ['#22b85f', '#ff8a1f', '#9b4dff', '#ff2d75', '#0098e0', '#d4a200'];
+const newGroupId = () => 'g' + Date.now().toString(36) + uid(); // по алфавиту = по порядку создания
+function groupIds() {
+  const ids = new Set(slide().elements.map(e => e.group).filter(Boolean));
+  if (linking) ids.add(linkGroup);
+  return [...ids].sort();
+}
+const groupColor = id => GROUP_COLORS[groupIds().indexOf(id) % GROUP_COLORS.length];
+const groupNumber = id => groupIds().indexOf(id) + 1;
 const membersOf = el => (el.group ? slide().elements.filter(e => e.group === el.group) : [el]);
 // Эффект наведения у всех участников группы общий
 function syncGroup(el) {
@@ -1127,42 +1144,66 @@ function syncGroup(el) {
 }
 // Группа из одного предмета — уже не группа
 function tidyGroups() {
+  if (linking) return; // пока идёт набор, номера групп не должны прыгать
   for (const e of slide().elements) if (e.group && membersOf(e).length < 2) e.group = '';
 }
+// Добавляет предмет в группу или убирает из неё; другие группы не трогаются
+function toggleInGroup(el, id) {
+  if (el.group === id) el.group = '';
+  else {
+    const mate = slide().elements.find(e => e.group === id && e !== el);
+    el.group = id;
+    if (mate) { el.hover = mate.hover; el.hoverLoop = mate.hoverLoop; }
+    else el.hover ||= 'grow';
+  }
+  tidyGroups();
+}
+// Shift+клик: добавить к группе выделенного предмета
 function toggleMember(other) {
   const el = selected();
   if (!el || other.id === el.id) return;
-  if (el.group && other.group === el.group) other.group = '';
-  else {
-    const source = el.hover ? el : other.hover ? other : null;
-    const effect = source?.hover || 'grow', loop = !!source?.hoverLoop;
-    const joining = membersOf(other);
-    el.group ||= uid();
-    for (const e of joining) e.group = el.group;
-    el.hover = effect;
-    el.hoverLoop = loop;
-    syncGroup(el);
-  }
+  const id = el.group || newGroupId();
+  linking = true; linkGroup = id; // пока в группе один предмет, не расформировывать
+  if (!el.group) toggleInGroup(el, id);
+  toggleInGroup(other, id);
+  linking = false; linkGroup = '';
   tidyGroups();
   commit();
 }
-function setLinking(on) {
+// Режим набора группы: клики по предметам добавляют их в группу id
+function setLinking(on, id) {
   if (on && cut.on) setCut(false);
   linking = on;
+  linkGroup = on ? id || newGroupId() : '';
   $('#canvas').classList.toggle('linking', on);
+  if (!on) tidyGroups();
   renderCutBar();
+  commit();
   fitCanvas();
 }
+function startGroup(el) {
+  const id = newGroupId();
+  linking = true; linkGroup = id;
+  if (el) { el.group = ''; toggleInGroup(el, id); }
+  setLinking(true, id);
+}
 function groupControls(p, el) {
-  p.append(title('Группа при наведении'));
-  if (!el.group) {
-    p.append(buttons(button('🔗 Объединить в группу', () => setLinking(true))),
-      h('p', { className: 'hint', textContent: 'Или Shift+клик по другому предмету. Наведёте курсор на один — увеличатся все.' }));
-    return;
+  p.append(title('Группы при наведении'));
+  if (el?.group) {
+    p.append(h('p', { className: 'hint', textContent: `Этот предмет в группе ${groupNumber(el.group)}. Наведите на любой из неё — оживут все её предметы.` }),
+      buttons(button('Добавить ещё в эту', () => setLinking(true, el.group)), button('Убрать этот', () => { el.group = ''; tidyGroups(); commit(); })));
   }
-  p.append(h('p', { className: 'hint', textContent: `В группе предметов: ${membersOf(el).length}. Наведите на любой — оживут все.` }),
-    buttons(button('Добавить ещё', () => setLinking(true)), button('Убрать этот', () => { el.group = ''; tidyGroups(); commit(); })),
-    buttons(button('Разгруппировать', () => { membersOf(el).forEach(e => { e.group = ''; }); setLinking(false); commit(); })));
+  for (const id of groupIds()) {
+    const count = slide().elements.filter(e => e.group === id).length;
+    const dot = h('span', { className: 'dot' });
+    dot.style.background = groupColor(id);
+    p.append(h('div', { className: 'anim' },
+      h('div', { className: 'info' }, h('div', {}, dot, `Группа ${groupNumber(id)}`), h('div', {}, h('small', { textContent: `предметов: ${count}` }))),
+      button('Изменить', () => setLinking(true, id)),
+      button('✕', () => { slide().elements.forEach(e => { if (e.group === id) e.group = ''; }); if (linking) setLinking(false); else commit(); }, 'danger')));
+  }
+  p.append(buttons(button(el ? '＋ Новая группа с этим предметом' : '＋ Новая группа', () => startGroup(el))));
+  if (!groupIds().length) p.append(h('p', { className: 'hint', textContent: 'Или Shift+клик по другому предмету.' }));
 }
 
 function panelSlide(p) {
@@ -1284,7 +1325,14 @@ function renderCutBar() {
   bar.hidden = !cut.on && !linking;
   $('#bCut').classList.toggle('on', cut.on);
   if (linking) {
-    bar.replaceChildren(h('span', { textContent: 'Кликайте по картинкам и фигурам, которые должны оживать вместе. Повторный клик убирает из группы.' }), button('✓ Готово', () => setLinking(false), 'primary'));
+    const chips = groupIds().map(id => {
+      const chip = button(`Группа ${groupNumber(id)}`, () => setLinking(true, id), id === linkGroup ? 'on' : '');
+      chip.style.borderColor = groupColor(id);
+      chip.style.background = id === linkGroup ? groupColor(id) : '';
+      return chip;
+    });
+    bar.replaceChildren(...chips, button('＋ Новая группа', () => startGroup(null)), button('✓ Готово', () => setLinking(false), 'primary'),
+      h('div', { className: 'hint', textContent: `Кликайте по предметам для группы ${groupNumber(linkGroup)}. Повторный клик убирает из неё.` }));
     return;
   }
   if (!cut.on) return;
@@ -1602,9 +1650,12 @@ $('#canvasWrap').addEventListener('pointerdown', e => {
     drag(e, (dx, dy) => { a.dx = Math.round(x0 + dx); a.dy = Math.round(y0 + dy); renderOverlay(); });
   } else {
     const node = e.target.closest('#canvas .el');
-    if ((linking || e.shiftKey) && selected()) {
+    if (linking || (e.shiftKey && selected())) {
       e.preventDefault();
-      if (node) toggleMember(slide().elements.find(x => x.id === node.dataset.id));
+      if (!node) return;
+      const clicked = slide().elements.find(x => x.id === node.dataset.id);
+      if (linking) { toggleInGroup(clicked, linkGroup); commit(); renderCutBar(); }
+      else toggleMember(clicked);
       return;
     }
     if (!node) { selId = animId = null; renderOverlay(); renderPanel(); return; }
@@ -2215,6 +2266,7 @@ async function exportPptx() {
 }
 
 function loadDeck(d) {
+  if (linking) setLinking(false);
   deck = d;
   cur = 0; selId = animId = null;
   resetHistory();
