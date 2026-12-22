@@ -43,6 +43,7 @@
   .el .content { display:flex; overflow:hidden; }
   .el .content > svg, .el .content > img { width:100%; height:100%; display:block; }
   .el .content > svg { overflow:visible; }
+  .el .content > .swap { position:absolute; left:0; top:0; opacity:0; }
   .el .content > img { overflow:clip; object-fit:contain; -webkit-user-drag:none; user-select:none; }
   .el .txt { width:100%; white-space:pre-wrap; overflow-wrap:break-word; outline:none; padding:4px 8px; }
   .el .txt[contenteditable] { cursor:text; user-select:text; }
@@ -71,6 +72,9 @@
   .row > label { color:var(--muted); }
   .btns { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:6px; }
   .btns button { flex:1; }
+  .swatches { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; }
+  .swatches button { width:22px; height:22px; padding:0; }
+  .swatches button.on { outline:2px solid #fff; outline-offset:1px; }
   .anim { border:1px solid var(--line); border-radius:8px; padding:7px 9px; margin-bottom:5px; cursor:pointer; display:flex; gap:8px; align-items:center; }
   .anim.on { border-color:var(--accent); background:var(--panel2); }
   .anim .num { width:20px; height:20px; border-radius:5px; background:var(--panel2); display:flex; align-items:center; justify-content:center; font-size:11px; flex:none; }
@@ -135,6 +139,7 @@
 <div id="show"></div>
 <button id="showClose">✕ Esc</button>
 <input type="file" id="fImage" accept="image/*" hidden>
+<input type="file" id="fSwap" accept="image/*" hidden>
 <input type="file" id="fOpen" accept=".pdf,.pptx,.json,application/pdf,application/json" hidden>
 
 <script>
@@ -217,21 +222,31 @@ function createRuntime() {
       content.style.borderRadius = (el.radius || 0) + 'px';
       content.appendChild(t);
     } else if (el.type === 'image') {
-      const img = document.createElement('img');
-      img.src = assets[el.asset] || '';
-      img.alt = '';
-      img.draggable = false;
-      img.style.borderRadius = (el.radius || 0) + 'px';
-      // Подгоняем сам тег под вписанную картинку, иначе скругляется пустое поле вокруг неё
-      img.addEventListener('load', () => {
-        if (!img.naturalWidth || !img.naturalHeight) return;
-        const k = Math.min(el.w / img.naturalWidth, el.h / img.naturalHeight);
-        const w = img.naturalWidth * k, h = img.naturalHeight * k;
-        Object.assign(img.style, { width: w + 'px', height: h + 'px', margin: `${(el.h - h) / 2}px ${(el.w - w) / 2}px` });
-      });
-      content.appendChild(img);
+      const picture = (src, cls) => {
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = '';
+        img.className = cls;
+        img.draggable = false;
+        img.style.borderRadius = (el.radius || 0) + 'px';
+        // Подгоняем сам тег под вписанную картинку, иначе скругляется пустое поле вокруг неё
+        img.addEventListener('load', () => {
+          if (!img.naturalWidth || !img.naturalHeight) return;
+          const k = Math.min(el.w / img.naturalWidth, el.h / img.naturalHeight);
+          const w = img.naturalWidth * k, h = img.naturalHeight * k;
+          Object.assign(img.style, { width: w + 'px', height: h + 'px', margin: `${(el.h - h) / 2}px ${(el.w - w) / 2}px` });
+        });
+        content.appendChild(img);
+      };
+      picture(assets[el.asset] || '', '');
+      if (assets[el.hoverImage]) picture(assets[el.hoverImage], 'swap');
     } else {
       content.appendChild(shapeSvg(el));
+      if (el.hoverFill) {
+        const alt = shapeSvg({ ...el, fill: el.hoverFill });
+        alt.setAttribute('class', 'swap');
+        content.appendChild(alt);
+      }
       const area = TEXT_AREA[el.type];
       if (area) {
         const label = document.createElement('div');
@@ -268,16 +283,21 @@ function createRuntime() {
     return content.animate(EMPHASIS[el.hover], { duration: el.hover === 'float' || el.hover === 'rainbow' ? 1600 : 800, easing: linear ? 'linear' : 'ease-in-out', iterations: el.hoverLoop ? Infinity : 1 });
   }
 
+  // Плавная смена на вторую картинку или второй цвет
+  const swapAnimation = node => node.querySelector('.swap')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, fill: 'forwards' });
+
   function hoverControl(node, el) {
-    let anim = null;
+    let anim = null, swap = null;
     return {
       enter() {
+        if (swap) { swap.playbackRate = 1; swap.play(); } else swap = swapAnimation(node);
         if (HOLD[el.hover]) {
           if (anim) { anim.playbackRate = 1; anim.play(); } else anim = hoverAnimation(node, el);
         } else if (!anim || anim.playState === 'finished') anim = hoverAnimation(node, el);
         else if (el.hoverLoop) anim.effect.updateTiming({ iterations: Infinity });
       },
       leave() {
+        swap?.reverse();
         if (!anim) return;
         if (HOLD[el.hover]) anim.reverse();
         // Повтор доигрывает текущий круг и останавливается без рывка
@@ -294,7 +314,7 @@ function createRuntime() {
       groups.get(key).push(el);
     }
     for (const members of groups.values()) {
-      const controls = members.filter(el => el.hover).map(el => hoverControl(nodeOf(el), el));
+      const controls = members.filter(el => el.hover || el.hoverImage || el.hoverFill).map(el => hoverControl(nodeOf(el), el));
       if (!controls.length) continue;
       let inside = false, timer = 0;
       for (const el of members) {
@@ -556,7 +576,7 @@ function createRuntime() {
     return api;
   }
 
-  return { W, H, SHAPES, TEXT_AREA, hoverAnimation, renderSlide, SlidePlayer, createShow, buildSteps };
+  return { W, H, SHAPES, TEXT_AREA, hoverAnimation, swapAnimation, renderSlide, SlidePlayer, createShow, buildSteps };
 }
 
 /* ============================================================
@@ -591,10 +611,10 @@ const newSlide = (bg = '#ffffff') => ({ id: uid(), bg, bg2: '', transition: 'fad
 
 function makeElement(type, extra = {}) {
   const el = { id: uid(), type, x: 440, y: 260, w: 400, h: 200, rot: 0, opacity: 1, hover: '', hoverLoop: false, group: '' };
-  if (type === 'image') el.cut = false;
+  if (type === 'image') Object.assign(el, { cut: false, hoverImage: '' });
   if (type === 'text') Object.assign(el, { text: 'Текст', size: 48, color: '#1c2030', align: 'center', font: FONTS[0][0], bold: false, italic: false, bg: '', radius: 0, h: 100, y: 310 });
   else if (type === 'image') Object.assign(el, { asset: '', radius: 0 });
-  else Object.assign(el, { fill: '#6c8cff', stroke: '#1c2030', strokeWidth: 0, radius: type === 'rect' ? 16 : 0 });
+  else Object.assign(el, { fill: '#6c8cff', stroke: '#1c2030', strokeWidth: 0, radius: type === 'rect' ? 16 : 0, hoverFill: '' });
   if (R.TEXT_AREA[type]) Object.assign(el, { text: '', size: 32, color: '#ffffff', align: 'center', font: FONTS[0][0], bold: false, italic: false });
   if (['ellipse', 'triangle', 'star', 'heart'].includes(type)) Object.assign(el, { x: 540, w: 200 });
   if (type === 'line') Object.assign(el, { h: 24, y: 348, strokeWidth: 8 });
@@ -929,9 +949,12 @@ function panelDesign(p) {
       h('p', { className: 'hint', textContent: 'Текст и фигура станут одним предметом и будут анимироваться вместе.' }));
   } else if (el.type === 'image') {
     p.append(title('Картинка'), row('Скругление', field(el, 'radius', 'range', { min: 0, max: Math.round(Math.min(el.w, el.h) / 2) })),
-      buttons(button('✂ Вырезать кусок', () => setCut(true), 'primary'), button('На весь слайд', () => { Object.assign(el, { x: 0, y: 0, w: R.W, h: R.H, rot: 0 }); commit(); })));
+      buttons(button('✂ Вырезать кусок', () => setCut(true), 'primary'), button('На весь слайд', () => { Object.assign(el, { x: 0, y: 0, w: R.W, h: R.H, rot: 0 }); commit(); })),
+      title('Смена картинки при наведении'));
+    swapControls(p, el);
   } else {
-    p.append(title('Фигура'), row('Цвет', field(el, 'fill', 'color')));
+    p.append(title('Цвет фигуры'), swatches(el), row('Свой цвет', field(el, 'fill', 'color')),
+      row('При наведении', hoverColor(el)), title('Фигура'));
     if (el.type !== 'line') p.append(row('Обводка', color(el, 'stroke', '#000000')));
     p.append(row('Толщина', field(el, 'strokeWidth', 'number', { min: 0, max: 100 })));
     if (el.type === 'rect') p.append(row('Скругление', field(el, 'radius', 'number', { min: 0 })));
@@ -963,12 +986,14 @@ function panelAnim(p) {
     hover.id = 'hoverEffect';
     hover.onchange = () => { el.hover = hover.value; syncGroup(el); commit(); tryHover(el); };
     p.append(row('Эффект', hover));
+    if (el.type === 'image') swapControls(p, el);
+    if ('hoverFill' in el) p.append(row('Новый цвет', hoverColor(el)));
     if (el.hover && !HOLD_EFFECTS.includes(el.hover)) {
       const loop = field(el, 'hoverLoop', 'checkbox');
       loop.onchange = () => { el.hoverLoop = loop.checked; syncGroup(el); commit(); };
       p.append(row('Повторять', loop));
     }
-    if (el.hover) p.append(buttons(button('▷ Проверить', () => tryHover(el))), h('p', { className: 'hint', textContent: 'Работает во время показа: наведите курсор на предмет.' }));
+    if (el.hover || el.hoverImage || el.hoverFill) p.append(buttons(button('▷ Проверить', () => tryHover(el))), h('p', { className: 'hint', textContent: 'Работает во время показа: наведите курсор на предмет.' }));
     groupControls(p, el);
   }
   p.append(title('Добавить к объекту'));
@@ -1029,9 +1054,69 @@ function panelAnim(p) {
 function tryHover(el) {
   for (const member of membersOf(el)) {
     const node = $(`#canvas .el[data-id="${CSS.escape(member.id)}"]`);
-    const anim = node && R.hoverAnimation(node, { ...member, hoverLoop: false });
-    if (anim) setTimeout(() => anim.cancel(), 1800);
+    if (!node) continue;
+    const anims = [R.hoverAnimation(node, { ...member, hoverLoop: false }), R.swapAnimation(node)];
+    setTimeout(() => anims.forEach(a => a?.cancel()), 1800);
   }
+}
+
+/* ---------- цвета фигур ---------- */
+function swatches(el) {
+  const wrap = h('div', { className: 'swatches' });
+  for (const c of [...PALETTE, '#ffffff', '#1c2030']) {
+    const b = button('', () => { el.fill = c; commit(); }, el.fill === c ? 'on' : '');
+    b.style.background = c;
+    b.title = c;
+    wrap.append(b);
+  }
+  return wrap;
+}
+// Галочка и цвет, в который фигура окрасится под курсором
+function hoverColor(el) {
+  const wrap = optionalColor(el, 'hoverFill', el.fill === '#b36bff' ? '#ff3d81' : '#b36bff'); // на этих цветах читается белый текст
+  const [on, color] = wrap.children;
+  on.addEventListener('change', () => tryHover(el));
+  color.addEventListener('change', () => tryHover(el));
+  return wrap;
+}
+
+/* ---------- вторая картинка при наведении ---------- */
+function swapControls(p, el) {
+  if (!deck.assets[el.hoverImage]) {
+    p.append(buttons(button('🔁 Выбрать вторую картинку', () => chooseSwap(el))));
+    return;
+  }
+  const preview = h('img', { src: deck.assets[el.hoverImage], alt: 'Вторая картинка' });
+  preview.style.cssText = 'display:block;max-width:100%;max-height:110px;margin:0 auto 6px;border-radius:6px';
+  p.append(preview, buttons(button('Заменить', () => chooseSwap(el)), button('Убрать', () => { el.hoverImage = ''; commit(); }, 'danger')));
+}
+let swapTarget = null;
+function chooseSwap(el) {
+  swapTarget = el.id;
+  $('#fSwap').click();
+}
+const loadImage = async src => { const img = new Image(); img.src = src; await img.decode(); return img; };
+
+// Вторая картинка заполняет ту же форму, что и первая (круг, звезда, скруглённый кусок…)
+async function setHoverImage(el, file) {
+  const url = await new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = () => fail(r.error); r.readAsDataURL(file); });
+  const next = await loadImage(url), base = await loadImage(deck.assets[el.asset]);
+  const bw = base.naturalWidth || el.w, bh = base.naturalHeight || el.h;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(Math.min(2560, Math.max(bw, el.w * 2)));
+  canvas.height = Math.max(1, Math.round(canvas.width * bh / bw));
+  const c = canvas.getContext('2d', { willReadFrequently: true });
+  const nw = next.naturalWidth || canvas.width, nh = next.naturalHeight || canvas.height;
+  const k = Math.max(canvas.width / nw, canvas.height / nh);
+  c.drawImage(next, (canvas.width - nw * k) / 2, (canvas.height - nh * k) / 2, nw * k, nh * k);
+  c.globalCompositeOperation = 'destination-in';
+  c.drawImage(base, 0, 0, canvas.width, canvas.height);
+  const alpha = c.getImageData(0, 0, canvas.width, canvas.height).data;
+  let seeThrough = false;
+  for (let i = 3; i < alpha.length && !seeThrough; i += 4) seeThrough = alpha[i] < 255;
+  const id = uid();
+  deck.assets[id] = canvas.toDataURL(seeThrough ? 'image/png' : 'image/jpeg', .92);
+  el.hoverImage = id;
 }
 
 /* ---------- группы: наводишь на один предмет — оживают все ---------- */
@@ -1614,7 +1699,7 @@ function download(name, content, type) {
 }
 const fileName = () => deck.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'presentation';
 const usedDeck = () => {
-  const used = new Set(deck.slides.flatMap(s => s.elements.map(e => e.asset).filter(Boolean)));
+  const used = new Set(deck.slides.flatMap(s => s.elements.flatMap(e => [e.asset, e.hoverImage]).filter(Boolean)));
   return { ...deck, assets: Object.fromEntries(Object.entries(deck.assets).filter(([k]) => used.has(k))) };
 };
 
@@ -1971,10 +2056,12 @@ function hoverAnim(el) {
 }
 
 // Один слайд приложения → один или несколько слайдов PowerPoint
-function hoverPages(s) {
-  if (!s.elements.some(e => e.hover)) return [{ slide: s }];
+function hoverPages(s, assets) {
+  const data_has = id => !!assets[id];
+  const reacts = e => e.hover || e.hoverImage || e.hoverFill;
+  if (!s.elements.some(reacts)) return [{ slide: s }];
   const { elements, loops } = finalState(s);
-  const targets = elements.filter(e => e.hover);
+  const targets = elements.filter(reacts);
   if (!targets.length) return [{ slide: s }];
   // Если есть клики, наведение включается после них, чтобы переход не оборвал анимации
   const clicks = s.anims.some(a => a.trigger === 'click');
@@ -1986,7 +2073,8 @@ function hoverPages(s) {
     const anims = active.map(hoverAnim).filter(Boolean);
     const page = {
       hidden: true, back: rest, active, links,
-      slide: { ...still, elements: elements.map(e => active.includes(e) && e.hover === 'glow' ? { ...e, glow: true } : e), anims: [...loops.filter(a => !anims.some(n => n.elId === a.elId)), ...anims] }
+      // На копии предмет уже со второй картинкой или вторым цветом
+      slide: { ...still, elements: elements.map(e => !active.includes(e) ? e : { ...e, glow: e.hover === 'glow', ...(data_has(e.hoverImage) ? { asset: e.hoverImage, hoverImage: '' } : {}), ...(e.hoverFill ? { fill: e.hoverFill } : {}) }), anims: [...loops.filter(a => !anims.some(n => n.elId === a.elId)), ...anims] }
     };
     for (const el of active) links.set(el.id, page);
     return page;
@@ -2039,7 +2127,7 @@ function themeXml() {
 
 async function buildPptx(data) {
   const media = new Map(), files = [], slideTypes = [];
-  const pages = data.slides.flatMap(hoverPages);
+  const pages = data.slides.flatMap(s => hoverPages(s, data.assets));
   for (const [i, page] of pages.entries()) {
     const s = page.slide, n = i + 1, links = [['slideLayout', '../slideLayouts/slideLayout1.xml']], ids = new Map();
     let shapes = '';
@@ -2050,18 +2138,24 @@ async function buildPptx(data) {
     };
     const back = page.back ? hoverLink(page.back) : '';
     if (back) shapes += zoneXml(1000, 0, 0, R.W, R.H, back);
+    // Кладёт картинку в файл и связывает со слайдом
+    const embed = async (asset, el) => {
+      if (!media.has(asset)) {
+        const m = await pptxImage(data.assets[asset], el.w, el.h);
+        m.file = `image${media.size + 1}.${m.type}`;
+        media.set(asset, m);
+      }
+      const m = media.get(asset);
+      if (!used[asset]) used[asset] = 'rId' + links.push(['image', '../media/' + m.file]);
+      return { ...m, rId: used[asset] };
+    };
     for (const el of s.elements) {
       let image = null;
       if (el.type === 'image') {
         if (!data.assets[el.asset]) continue;
-        if (!media.has(el.asset)) {
-          const m = await pptxImage(data.assets[el.asset], el.w, el.h);
-          m.file = `image${media.size + 1}.${m.type}`;
-          media.set(el.asset, m);
-        }
-        const m = media.get(el.asset);
-        if (!used[el.asset]) used[el.asset] = 'rId' + links.push(['image', '../media/' + m.file]);
-        image = { ...m, rId: used[el.asset] };
+        image = await embed(el.asset, el);
+        // Вторая картинка нужна в файле, чтобы открыть проект обратно
+        if (data.assets[el.hoverImage]) await embed(el.hoverImage, el);
       }
       const id = ids.size + 2;
       ids.set(el.id, id);
@@ -2243,6 +2337,17 @@ function isDark(hex) {
 $('#addShape').onchange = e => { if (e.target.value) addShape(e.target.value); e.target.value = ''; e.target.blur(); };
 $('#bImage').onclick = () => $('#fImage').click();
 $('#fImage').onchange = e => { addImage(e.target.files[0]); e.target.value = ''; };
+$('#fSwap').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  const el = slide().elements.find(x => x.id === swapTarget);
+  if (!file || !el) return;
+  try {
+    await setHoverImage(el, file);
+    commit();
+    tryHover(el);
+  } catch (err) { console.error(err); alert('Не удалось прочитать картинку'); }
+};
 $('#bEmoji').onclick = () => {
   const s = prompt('Введите эмодзи (его можно двигать и анимировать):', '🚀');
   if (s) addElement(makeElement('text', { text: s, size: 140, w: 220, h: 190, x: 530, y: 265 }));
