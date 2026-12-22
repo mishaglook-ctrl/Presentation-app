@@ -41,8 +41,9 @@
   .el .content { position:relative; }
   .el .label { position:absolute; display:flex; align-items:center; }
   .el .content { display:flex; overflow:hidden; }
-  .el .content > svg, .el .content > img { width:100%; height:100%; display:block; overflow:visible; }
-  .el .content > img { object-fit:contain; -webkit-user-drag:none; user-select:none; }
+  .el .content > svg, .el .content > img { width:100%; height:100%; display:block; }
+  .el .content > svg { overflow:visible; }
+  .el .content > img { overflow:clip; object-fit:contain; -webkit-user-drag:none; user-select:none; }
   .el .txt { width:100%; white-space:pre-wrap; overflow-wrap:break-word; outline:none; padding:4px 8px; }
   .el .txt[contenteditable] { cursor:text; user-select:text; }
   #overlay { position:absolute; inset:0; overflow:visible; pointer-events:none; }
@@ -57,6 +58,8 @@
   #cutBar input[type=range] { width:90px; }
   #cutBar .hint { width:100%; text-align:center; }
   #canvas.cutting .el { cursor:crosshair; }
+  #canvas.linking .el { cursor:copy; }
+  .box.member { border-style:dashed; border-color:#4cd97b; border-width:2px; }
   #status { position:absolute; left:12px; bottom:8px; color:var(--muted); pointer-events:none; }
   aside { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
   .tabs { display:flex; padding:8px 8px 0; gap:4px; }
@@ -219,6 +222,13 @@ function createRuntime() {
       img.alt = '';
       img.draggable = false;
       img.style.borderRadius = (el.radius || 0) + 'px';
+      // Подгоняем сам тег под вписанную картинку, иначе скругляется пустое поле вокруг неё
+      img.addEventListener('load', () => {
+        if (!img.naturalWidth || !img.naturalHeight) return;
+        const k = Math.min(el.w / img.naturalWidth, el.h / img.naturalHeight);
+        const w = img.naturalWidth * k, h = img.naturalHeight * k;
+        Object.assign(img.style, { width: w + 'px', height: h + 'px', margin: `${(el.h - h) / 2}px ${(el.w - w) / 2}px` });
+      });
       content.appendChild(img);
     } else {
       content.appendChild(shapeSvg(el));
@@ -258,20 +268,46 @@ function createRuntime() {
     return content.animate(EMPHASIS[el.hover], { duration: el.hover === 'float' || el.hover === 'rainbow' ? 1600 : 800, easing: linear ? 'linear' : 'ease-in-out', iterations: el.hoverLoop ? Infinity : 1 });
   }
 
-  function attachHover(node, el) {
+  function hoverControl(node, el) {
     let anim = null;
-    node.addEventListener('pointerenter', () => {
-      if (HOLD[el.hover]) {
-        if (anim) { anim.playbackRate = 1; anim.play(); } else anim = hoverAnimation(node, el);
-      } else if (!anim || anim.playState === 'finished') anim = hoverAnimation(node, el);
-      else if (el.hoverLoop) anim.effect.updateTiming({ iterations: Infinity });
-    });
-    node.addEventListener('pointerleave', () => {
-      if (!anim) return;
-      if (HOLD[el.hover]) anim.reverse();
-      // Повтор доигрывает текущий круг и останавливается без рывка
-      else if (el.hoverLoop) anim.effect.updateTiming({ iterations: Math.floor((anim.currentTime || 0) / anim.effect.getTiming().duration) + 1 });
-    });
+    return {
+      enter() {
+        if (HOLD[el.hover]) {
+          if (anim) { anim.playbackRate = 1; anim.play(); } else anim = hoverAnimation(node, el);
+        } else if (!anim || anim.playState === 'finished') anim = hoverAnimation(node, el);
+        else if (el.hoverLoop) anim.effect.updateTiming({ iterations: Infinity });
+      },
+      leave() {
+        if (!anim) return;
+        if (HOLD[el.hover]) anim.reverse();
+        // Повтор доигрывает текущий круг и останавливается без рывка
+        else if (el.hoverLoop) anim.effect.updateTiming({ iterations: Math.floor((anim.currentTime || 0) / anim.effect.getTiming().duration) + 1 });
+      }
+    };
+  }
+
+  function attachHover(elements, nodeOf) {
+    const groups = new Map();
+    for (const el of elements) {
+      const key = el.group || el.id;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(el);
+    }
+    for (const members of groups.values()) {
+      const controls = members.filter(el => el.hover).map(el => hoverControl(nodeOf(el), el));
+      if (!controls.length) continue;
+      let inside = false, timer = 0;
+      for (const el of members) {
+        nodeOf(el).addEventListener('pointerenter', () => {
+          clearTimeout(timer);
+          if (!inside) { inside = true; controls.forEach(c => c.enter()); }
+        });
+        nodeOf(el).addEventListener('pointerleave', () => {
+          // Пауза, чтобы переход курсора между соседними предметами группы не перезапускал эффект
+          timer = setTimeout(() => { inside = false; controls.forEach(c => c.leave()); }, members.length > 1 ? 150 : 0);
+        });
+      }
+    }
   }
 
   const MOTION_PROP = { move: 'translate', rotate: 'rotate', scale: 'scale', opacity: 'opacity' };
@@ -345,8 +381,8 @@ function createRuntime() {
         const first = slide.anims.find(a => a.elId === el.id && (a.kind === 'in' || a.kind === 'out'));
         if (first && first.kind === 'in') item.fx.style.visibility = 'hidden';
         this.items.set(el.id, item);
-        if (el.hover) attachHover(node, el);
       }
+      attachHover(slide.elements, el => this.items.get(el.id).node);
     }
     get hasNext() { return this.done < this.steps.length; }
 
@@ -554,7 +590,7 @@ const effectName = a => (EFFECTS[a.kind].find(e => e[0] === a.effect) || ['', a.
 const newSlide = (bg = '#ffffff') => ({ id: uid(), bg, bg2: '', transition: 'fade', elements: [], anims: [] });
 
 function makeElement(type, extra = {}) {
-  const el = { id: uid(), type, x: 440, y: 260, w: 400, h: 200, rot: 0, opacity: 1, hover: '', hoverLoop: false };
+  const el = { id: uid(), type, x: 440, y: 260, w: 400, h: 200, rot: 0, opacity: 1, hover: '', hoverLoop: false, group: '' };
   if (type === 'image') el.cut = false;
   if (type === 'text') Object.assign(el, { text: 'Текст', size: 48, color: '#1c2030', align: 'center', font: FONTS[0][0], bold: false, italic: false, bg: '', radius: 0, h: 100, y: 310 });
   else if (type === 'image') Object.assign(el, { asset: '', radius: 0 });
@@ -632,6 +668,7 @@ function normalizeDeck(d) {
 
 /* ---------- состояние ---------- */
 let deck = demoDeck();
+let linking = false;
 let cur = 0, selId = null, animId = null, tab = 'design', scale = 1, clipboard = null, editing = false;
 let undoStack = [], redoStack = [], lastSnap = '';
 const slide = () => deck.slides[cur];
@@ -737,7 +774,9 @@ function renderOverlay(guides = []) {
   for (const g of guides) div('guide', g.x !== undefined ? { left: px(g.x), top: 0, width: '1px', height: '100%' } : { top: px(g.y), left: 0, height: '1px', width: '100%' });
   const el = selected();
   if (!el || editing || cut.on) return;
+  for (const m of membersOf(el)) if (m !== el) div('box member', { left: px(m.x), top: px(m.y), width: px(m.w), height: px(m.h), transform: `rotate(${m.rot}deg)` });
   const box = div('box', { left: px(el.x), top: px(el.y), width: px(el.w), height: px(el.h), transform: `rotate(${el.rot}deg)` });
+  if (linking) return;
   const marks = [['nw', 0, 0], ['n', .5, 0], ['ne', 1, 0], ['e', 1, .5], ['se', 1, 1], ['s', .5, 1], ['sw', 0, 1], ['w', 0, .5]];
   for (const [dir, fx, fy] of marks) {
     const h = div('handle', { left: `calc(${fx * 100}% - 6px)`, top: `calc(${fy * 100}% - 6px)`, cursor: dir + '-resize' }, box);
@@ -771,7 +810,7 @@ function renderThumbs() {
     const f = document.createElement('div'); f.className = 'frame';
     f.appendChild(R.renderSlide({ ...s, anims: [] }, deck.assets));
     t.append(n, f);
-    t.onclick = () => { cur = i; selId = animId = null; render(); };
+    t.onclick = () => { if (linking) setLinking(false); cur = i; selId = animId = null; render(); };
     t.ondragstart = e => e.dataTransfer.setData('text/slide', i);
     t.ondragover = e => e.preventDefault();
     t.ondrop = e => {
@@ -889,7 +928,7 @@ function panelDesign(p) {
     if (under) p.append(buttons(button('⤵ Вставить в фигуру под ним', () => mergeIntoShape(el, under), 'primary')),
       h('p', { className: 'hint', textContent: 'Текст и фигура станут одним предметом и будут анимироваться вместе.' }));
   } else if (el.type === 'image') {
-    p.append(title('Картинка'), row('Скругление', field(el, 'radius', 'number', { min: 0 })),
+    p.append(title('Картинка'), row('Скругление', field(el, 'radius', 'range', { min: 0, max: Math.round(Math.min(el.w, el.h) / 2) })),
       buttons(button('✂ Вырезать кусок', () => setCut(true), 'primary'), button('На весь слайд', () => { Object.assign(el, { x: 0, y: 0, w: R.W, h: R.H, rot: 0 }); commit(); })));
   } else {
     p.append(title('Фигура'), row('Цвет', field(el, 'fill', 'color')));
@@ -907,6 +946,7 @@ function panelDesign(p) {
     buttons(button('На передний', () => reorder(true)), button('На задний', () => reorder(false))),
     buttons(button('По центру ↔', () => { el.x = (R.W - el.w) / 2; commit(); }), button('По центру ↕', () => { el.y = (R.H - el.h) / 2; commit(); })),
     buttons(button('Дублировать', duplicateSelected), button('Удалить', deleteSelected, 'danger')));
+  groupControls(p, el);
 }
 
 function elementLabel(el) {
@@ -921,10 +961,15 @@ function panelAnim(p) {
     p.append(title('При наведении курсора'));
     const hover = field(el, 'hover', 'select', { options: HOVER });
     hover.id = 'hoverEffect';
-    hover.addEventListener('change', () => tryHover(el));
+    hover.onchange = () => { el.hover = hover.value; syncGroup(el); commit(); tryHover(el); };
     p.append(row('Эффект', hover));
-    if (el.hover && !HOLD_EFFECTS.includes(el.hover)) p.append(row('Повторять', field(el, 'hoverLoop', 'checkbox')));
+    if (el.hover && !HOLD_EFFECTS.includes(el.hover)) {
+      const loop = field(el, 'hoverLoop', 'checkbox');
+      loop.onchange = () => { el.hoverLoop = loop.checked; syncGroup(el); commit(); };
+      p.append(row('Повторять', loop));
+    }
     if (el.hover) p.append(buttons(button('▷ Проверить', () => tryHover(el))), h('p', { className: 'hint', textContent: 'Работает во время показа: наведите курсор на предмет.' }));
+    groupControls(p, el);
   }
   p.append(title('Добавить к объекту'));
   if (!el) p.append(h('p', { className: 'hint', textContent: 'Сначала выберите объект на слайде.' }));
@@ -982,9 +1027,57 @@ function panelAnim(p) {
 
 // Проигрывает эффект наведения один раз прямо на холсте
 function tryHover(el) {
-  const node = $(`#canvas .el[data-id="${CSS.escape(el.id)}"]`);
-  const anim = node && R.hoverAnimation(node, { ...el, hoverLoop: false });
-  if (anim) setTimeout(() => anim.cancel(), 1800);
+  for (const member of membersOf(el)) {
+    const node = $(`#canvas .el[data-id="${CSS.escape(member.id)}"]`);
+    const anim = node && R.hoverAnimation(node, { ...member, hoverLoop: false });
+    if (anim) setTimeout(() => anim.cancel(), 1800);
+  }
+}
+
+/* ---------- группы: наводишь на один предмет — оживают все ---------- */
+const membersOf = el => (el.group ? slide().elements.filter(e => e.group === el.group) : [el]);
+// Эффект наведения у всех участников группы общий
+function syncGroup(el) {
+  for (const e of membersOf(el)) { e.hover = el.hover; e.hoverLoop = el.hoverLoop; }
+}
+// Группа из одного предмета — уже не группа
+function tidyGroups() {
+  for (const e of slide().elements) if (e.group && membersOf(e).length < 2) e.group = '';
+}
+function toggleMember(other) {
+  const el = selected();
+  if (!el || other.id === el.id) return;
+  if (el.group && other.group === el.group) other.group = '';
+  else {
+    const source = el.hover ? el : other.hover ? other : null;
+    const effect = source?.hover || 'grow', loop = !!source?.hoverLoop;
+    const joining = membersOf(other);
+    el.group ||= uid();
+    for (const e of joining) e.group = el.group;
+    el.hover = effect;
+    el.hoverLoop = loop;
+    syncGroup(el);
+  }
+  tidyGroups();
+  commit();
+}
+function setLinking(on) {
+  if (on && cut.on) setCut(false);
+  linking = on;
+  $('#canvas').classList.toggle('linking', on);
+  renderCutBar();
+  fitCanvas();
+}
+function groupControls(p, el) {
+  p.append(title('Группа при наведении'));
+  if (!el.group) {
+    p.append(buttons(button('🔗 Объединить в группу', () => setLinking(true))),
+      h('p', { className: 'hint', textContent: 'Или Shift+клик по другому предмету. Наведёте курсор на один — увеличатся все.' }));
+    return;
+  }
+  p.append(h('p', { className: 'hint', textContent: `В группе предметов: ${membersOf(el).length}. Наведите на любой — оживут все.` }),
+    buttons(button('Добавить ещё', () => setLinking(true)), button('Убрать этот', () => { el.group = ''; tidyGroups(); commit(); })),
+    buttons(button('Разгруппировать', () => { membersOf(el).forEach(e => { e.group = ''; }); setLinking(false); commit(); })));
 }
 
 function panelSlide(p) {
@@ -1015,7 +1108,7 @@ function deleteSelected() {
   commit();
 }
 function cloneInto(source) {
-  const copy = { ...structuredClone(source.el), id: uid() };
+  const copy = { ...structuredClone(source.el), id: uid(), group: '' };
   copy.x += 24; copy.y += 24;
   slide().anims.push(...source.anims.map(a => ({ ...a, id: uid(), elId: copy.id })));
   source.el.x += 24; source.el.y += 24; // следующая вставка сместится дальше
@@ -1047,6 +1140,7 @@ function deleteSelectedSilently() {
   slide().elements = slide().elements.filter(e => e.id !== selId);
   slide().anims = slide().anims.filter(a => a.elId !== selId);
   animId = null;
+  tidyGroups();
 }
 
 function addImage(file) {
@@ -1092,6 +1186,7 @@ function cutD(shape, r, points) {
 }
 
 function setCut(on) {
+  if (on && linking) setLinking(false);
   cut.on = on;
   if (on) { selId = animId = null; renderPanel(); }
   $('#canvasWrap').style.cursor = on ? 'crosshair' : '';
@@ -1101,8 +1196,12 @@ function setCut(on) {
 }
 function renderCutBar() {
   const bar = $('#cutBar');
-  bar.hidden = !cut.on;
+  bar.hidden = !cut.on && !linking;
   $('#bCut').classList.toggle('on', cut.on);
+  if (linking) {
+    bar.replaceChildren(h('span', { textContent: 'Кликайте по картинкам и фигурам, которые должны оживать вместе. Повторный клик убирает из группы.' }), button('✓ Готово', () => setLinking(false), 'primary'));
+    return;
+  }
   if (!cut.on) return;
   const radius = h('input', { type: 'range', min: 4, max: 200, value: cut.radius, title: 'Скругление углов' });
   radius.oninput = () => { cut.radius = +radius.value; };
@@ -1418,6 +1517,11 @@ $('#canvasWrap').addEventListener('pointerdown', e => {
     drag(e, (dx, dy) => { a.dx = Math.round(x0 + dx); a.dy = Math.round(y0 + dy); renderOverlay(); });
   } else {
     const node = e.target.closest('#canvas .el');
+    if ((linking || e.shiftKey) && selected()) {
+      e.preventDefault();
+      if (node) toggleMember(slide().elements.find(x => x.id === node.dataset.id));
+      return;
+    }
     if (!node) { selId = animId = null; renderOverlay(); renderPanel(); return; }
     e.preventDefault();
     document.activeElement.blur();
@@ -1439,7 +1543,7 @@ $('#canvasWrap').addEventListener('pointerdown', e => {
 
 $('#canvasWrap').addEventListener('dblclick', e => {
   const node = e.target.closest('#canvas .el');
-  if (!node || editing || cut.on) return;
+  if (!node || editing || cut.on || linking) return;
   const el = slide().elements.find(x => x.id === node.dataset.id);
   if (el.type !== 'text' && !R.TEXT_AREA[el.type]) return;
   const current = $(`#canvas .el[data-id="${CSS.escape(el.id)}"] .txt`);
@@ -1484,6 +1588,7 @@ function preview() {
 function startShow(from) {
   stopPreview();
   if (cut.on) setCut(false);
+  if (linking) setLinking(false);
   document.activeElement.blur();
   $('#show').classList.add('open');
   show = R.createShow(deck, $('#show'), from);
@@ -1876,13 +1981,14 @@ function hoverPages(s) {
   const still = { ...s, transition: 'none', elements };
   const rest = { slide: { ...still, anims: loops }, hidden: !clicks };
   const links = new Map();
-  const states = targets.map(el => {
-    const anim = hoverAnim(el);
+  const states = [...new Set(targets.map(el => el.group || el.id))].map(key => {
+    const active = targets.filter(el => (el.group || el.id) === key);
+    const anims = active.map(hoverAnim).filter(Boolean);
     const page = {
-      hidden: true, back: rest, active: el, links,
-      slide: { ...still, elements: elements.map(e => e === el && el.hover === 'glow' ? { ...e, glow: true } : e), anims: [...loops.filter(a => !anim || a.elId !== el.id), ...(anim ? [anim] : [])] }
+      hidden: true, back: rest, active, links,
+      slide: { ...still, elements: elements.map(e => active.includes(e) && e.hover === 'glow' ? { ...e, glow: true } : e), anims: [...loops.filter(a => !anims.some(n => n.elId === a.elId)), ...anims] }
     };
-    links.set(el.id, page);
+    for (const el of active) links.set(el.id, page);
     return page;
   });
   rest.links = links;
@@ -1962,7 +2068,7 @@ async function buildPptx(data) {
       const target = page.links?.get(el.id);
       shapes += shapeXml(el, id, image, target && target !== page ? hoverLink(target) : back);
     }
-    if (page.active) shapes += keeperXml(page.active, 1001);
+    page.active?.forEach((el, n) => { shapes += keeperXml(el, 1001 + n); });
     const bg = s.bg2 ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0">${clr(s.bg)}</a:gs><a:gs pos="100000">${clr(s.bg2)}</a:gs></a:gsLst><a:lin ang="2700000" scaled="0"/></a:gradFill>` : solid(s.bg);
     const anims = s.anims.filter(a => ids.has(a.elId));
     files.push([`ppt/slides/slide${n}.xml`, XML + `<p:sld ${NS}${page.hidden ? ' show="0"' : ''}><p:cSld><p:bg><p:bgPr>${bg}<a:effectLst/></p:bgPr></p:bg><p:spTree>${EMPTY_TREE}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` +
@@ -2099,6 +2205,7 @@ async function openFile(file) {
     delete loaded.changedOutside;
     if (confirm(warning + `Заменить текущую презентацию на «${loaded.name}» (слайдов: ${loaded.slides.length})? Текущую сначала сохраните, если она нужна.`)) {
       if (cut.on) setCut(false);
+  if (linking) setLinking(false);
       loadDeck(loaded);
     }
   } catch (err) {
@@ -2166,6 +2273,7 @@ addEventListener('keydown', e => {
   if (e.key === 'F5') { e.preventDefault(); startShow(e.shiftKey ? cur : 0); return; }
   if (editing) { if (e.key === 'Escape') document.activeElement.blur(); return; }
   if (cut.on && e.key === 'Escape') { setCut(false); return; }
+  if (linking && e.key === 'Escape') { setLinking(false); return; }
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
   const mod = e.ctrlKey || e.metaKey;
   const code = e.code; // не зависит от раскладки клавиатуры
