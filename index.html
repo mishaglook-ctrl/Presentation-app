@@ -152,6 +152,7 @@
    Движок показа. Функция самодостаточна: её исходный код
    целиком вставляется в экспортированный HTML-файл.
    ============================================================ */
+// @viewer
 function createRuntime() {
   const W = 1280, H = 720;
   const SVG = 'http://www.w3.org/2000/svg';
@@ -530,7 +531,7 @@ function createRuntime() {
   };
 
   // Полноэкранный показ всей презентации внутри host
-  function createShow(deck, host, startIndex = 0) {
+  function createShow(deck, host, startIndex = 0, onSlide) {
     const view = document.createElement('div');
     Object.assign(view.style, { position: 'absolute', width: W + 'px', height: H + 'px', overflow: 'hidden', transformOrigin: '0 0' });
     host.textContent = '';
@@ -548,6 +549,7 @@ function createRuntime() {
       clearTimeout(timer);
       const old = player;
       index = i;
+      onSlide?.(i);
       const slide = deck.slides[i];
       player = new SlidePlayer(slide, deck.assets);
       Object.assign(player.stage.style, { position: 'absolute', left: 0, top: 0 });
@@ -614,6 +616,7 @@ function createRuntime() {
 
   return { W, H, SHAPES, TEXT_AREA, safeUrl, openUrl, hoverAnimation, swapAnimation, renderSlide, SlidePlayer, createShow, buildSteps };
 }
+// @end
 
 /* ============================================================
    Редактор
@@ -622,6 +625,7 @@ const R = createRuntime();
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 10);
 
+// @viewer
 const FONTS = [
   ['system-ui, sans-serif', 'Обычный'], ['Georgia, serif', 'С засечками'], ['"Courier New", monospace', 'Моноширинный'],
   ['Impact, "Arial Narrow", sans-serif', 'Плакатный'], ['"Comic Sans MS", "Comic Neue", cursive', 'Рукописный']
@@ -660,6 +664,7 @@ function makeElement(type, extra = {}) {
 function makeAnim(elId, kind, effect, extra = {}) {
   return Object.assign({ id: uid(), elId, kind, effect, trigger: 'click', duration: kind === 'emph' ? 1 : .8, delay: 0, easing: 'ease-out', repeat: 1, loop: false, dx: 300, dy: 0, angle: 360, factor: 1.5, to: .3 }, extra);
 }
+// @end
 
 function demoDeck() {
   const dark = (o) => Object.assign(newSlide('#1b1f3b'), o);
@@ -697,6 +702,7 @@ function demoDeck() {
   return { name: 'Моя презентация', slides: [s1, s2, s3], assets: {} };
 }
 
+// @viewer
 // Проверка загруженных данных: берём только известные поля нужных типов
 function normalizeDeck(d) {
   if (!d || !Array.isArray(d.slides) || !d.slides.length) throw new Error('В файле нет слайдов');
@@ -721,6 +727,7 @@ function normalizeDeck(d) {
   });
   return { name: String(d.name || 'Презентация'), slides, assets };
 }
+// @end
 
 /* ---------- состояние ---------- */
 let deck = demoDeck();
@@ -1539,6 +1546,7 @@ async function doCut(shape, rect, points) {
 /* ============================================================
    Открытие PPTX (например, из NotebookLM): берём картинки и простой текст
    ============================================================ */
+// @viewer
 async function unzip(buffer) {
   const view = new DataView(buffer), bytes = new Uint8Array(buffer);
   let end = bytes.length - 22;
@@ -1652,8 +1660,10 @@ async function importPptx(file) {
   }
   const deckFromSlides = normalizeDeck({ name: file.name.replace(/\.pptx$/i, ''), slides, assets });
   deckFromSlides.changedOutside = ours;
+  deckFromSlides.foreign = !ours;
   return deckFromSlides;
 }
+// @end
 
 /* ---------- мышь на холсте ---------- */
 const point = e => {
@@ -1883,7 +1893,9 @@ function crc32(data) {
   return (c ^ 0xffffffff) >>> 0;
 }
 // Отпечаток слайдов: по нему видно, меняли ли файл после сохранения (например, в PowerPoint)
+// @viewer
 const slideSum = entries => entries.filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).map(([name, sum]) => name + ':' + sum).sort().join();
+// @end
 
 function zip(files) {
   const enc = new TextEncoder(), parts = [], dir = [];
@@ -2394,6 +2406,7 @@ function loadDeck(d) {
    Для чтения PDF при первом открытии из интернета подгружается
    библиотека pdf.js; её содержимое сверяется с контрольной суммой.
    ============================================================ */
+// @viewer
 const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
 const PDFJS_FILES = [
   ['legacy/build/pdf.min.mjs', '522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42'],
@@ -2450,6 +2463,7 @@ async function importPdf(file) {
   }
   return normalizeDeck({ name: file.name.replace(/\.pdf$/i, ''), slides, assets });
 }
+// @end
 
 async function openFile(file) {
   const kind = /\.(pdf|pptx|json)$/i.exec(file.name)?.[1].toLowerCase();
@@ -2464,6 +2478,7 @@ async function openFile(file) {
     status('');
     const warning = loaded.changedOutside ? 'Файл меняли в другой программе, поэтому анимации не перенесутся: будут только картинки и тексты.\n\n' : '';
     delete loaded.changedOutside;
+    delete loaded.foreign;
     if (confirm(warning + `Заменить текущую презентацию на «${loaded.name}» (слайдов: ${loaded.slides.length})? Текущую сначала сохраните, если она нужна.`)) {
       if (cut.on) setCut(false);
   if (linking) setLinking(false);

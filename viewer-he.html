@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מציג מצגות</title>
+<style>
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#14161c; color:#e8eaf0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  [hidden] { display:none !important; }
+  button { font:inherit; color:inherit; background:#272b37; border:1px solid #343948; border-radius:8px; padding:8px 14px; cursor:pointer; white-space:nowrap; }
+  button:hover { border-color:#6c8cff; }
+  button:disabled { opacity:.35; cursor:default; border-color:#343948; }
+  button.primary { background:#6c8cff; border-color:#6c8cff; color:#fff; font-weight:600; font-size:18px; padding:12px 28px; }
+  #start { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:20px; }
+  .card { width:min(520px, 100%); text-align:center; border:2px dashed #343948; border-radius:18px; padding:42px 24px; }
+  body.drag .card { border-color:#6c8cff; background:#6c8cff18; }
+  h1 { margin:0 0 6px; font-size:30px; }
+  .muted { color:#8d94a8; }
+  #status { min-height:1.5em; margin-top:14px; }
+  #status.error { color:#ff6b6b; }
+  #show { position:fixed; inset:0; background:#000; cursor:pointer; direction:ltr; }
+  #bar { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:10; width:max-content; display:flex; gap:8px; align-items:center; max-width:calc(100% - 20px); flex-wrap:wrap; justify-content:center; padding:8px 10px; background:#1d2029ee; border:1px solid #343948; border-radius:12px; transition:opacity .3s; }
+  #bar.idle { opacity:0; pointer-events:none; }
+  #counter { min-width:130px; text-align:center; }
+  #note { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:10; width:max-content; max-width:calc(100% - 20px); text-align:center; padding:8px 14px; background:#3a2f10; border:1px solid #ffb020; border-radius:10px; }
+  .stage { position:relative; width:1280px; height:720px; overflow:hidden; direction:ltr; }
+  .el { position:absolute; }
+  .el .fx, .el .emph, .el .content { width:100%; height:100%; }
+  .el .content { position:relative; }
+  .el .label { position:absolute; display:flex; align-items:center; }
+  .el .content { display:flex; overflow:hidden; }
+  .el .content > svg, .el .content > img { width:100%; height:100%; display:block; }
+  .el .content > svg { overflow:visible; }
+  .el .content > .swap { position:absolute; left:0; top:0; opacity:0; }
+  .el .content > img { overflow:clip; object-fit:contain; -webkit-user-drag:none; user-select:none; }
+  .el .txt { width:100%; unicode-bidi:plaintext; white-space:pre-wrap; overflow-wrap:break-word; outline:none; padding:4px 8px; }
+  .el .txt[contenteditable] { cursor:text; user-select:text; }
+</style>
+</head>
+<body>
+<div id="start">
+  <div class="card">
+    <h1>מציג מצגות</h1>
+    <p class="muted">בחרו קובץ PPTX, PDF או פרויקט JSON, או גררו אותו לכאן</p>
+    <button id="bOpen" class="primary">📂 פתיחת מצגת</button>
+    <div id="status" class="muted" role="status"></div>
+  </div>
+</div>
+<div id="show" hidden></div>
+<div id="note" hidden></div>
+<div id="bar" hidden>
+  <button id="bPrev" title="→">→ הקודם</button>
+  <span id="counter"></span>
+  <button id="bNext" title="←">הבא ←</button>
+  <button id="bFull" title="F">⛶ מסך מלא</button>
+  <button id="bOther">📂 קובץ אחר</button>
+</div>
+<input type="file" id="fOpen" accept=".pdf,.pptx,.json,application/pdf,application/json" hidden>
+
+<script>
+'use strict';
+function createRuntime() {
+  const W = 1280, H = 720;
+  const SVG = 'http://www.w3.org/2000/svg';
+
+  const SHAPES = {
+    triangle: 'M50 0 L100 100 L0 100 Z',
+    star: 'M50 0 L61 35 L98 35 L68 57 L79 91 L50 70 L21 91 L32 57 L2 35 L39 35 Z',
+    arrow: 'M0 30 L60 30 L60 5 L100 50 L60 95 L60 70 L0 70 Z',
+    heart: 'M50 95 C20 70 0 52 0 29 C0 12 13 2 27 2 C38 2 46 9 50 18 C54 9 62 2 73 2 C87 2 100 12 100 29 C100 52 80 70 50 95 Z'
+  };
+
+  // Где внутри фигуры размещается текст: левый, верхний, правый, нижний край (доли размера)
+  const RTL = true;
+  const TEXT_AREA = { rect: [0, 0, 1, 1], ellipse: [.146, .146, .854, .854], triangle: [.2, .45, .8, .98], star: [.25, .34, .75, .76], arrow: [0, .3, .75, .7], heart: [.12, .16, .88, .66] };
+
+  function textBox(el, splitText) {
+    const t = document.createElement('div');
+    t.className = 'txt';
+    Object.assign(t.style, {
+      fontSize: el.size + 'px', color: el.color, textAlign: el.align, fontFamily: el.font,
+      fontWeight: el.bold ? '700' : '400', fontStyle: el.italic ? 'italic' : 'normal', lineHeight: '1.2'
+    });
+    if (splitText) {
+      for (const ch of Array.from(el.text)) {
+        const s = document.createElement('span');
+        s.textContent = ch;
+        t.appendChild(s);
+      }
+    } else t.textContent = el.text;
+    return t;
+  }
+
+  function shapeSvg(el) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${el.w} ${el.h}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const sw = el.strokeWidth || 0;
+    const add = (tag, attrs) => {
+      const n = document.createElementNS(SVG, tag);
+      for (const k in attrs) n.setAttribute(k, attrs[k]);
+      svg.appendChild(n);
+      return n;
+    };
+    const paint = { fill: el.fill, stroke: sw ? el.stroke : 'none', 'stroke-width': sw, 'stroke-linejoin': 'round' };
+    if (el.type === 'rect') {
+      add('rect', { x: sw / 2, y: sw / 2, width: Math.max(1, el.w - sw), height: Math.max(1, el.h - sw), rx: el.radius || 0, ...paint });
+    } else if (el.type === 'ellipse') {
+      add('ellipse', { cx: el.w / 2, cy: el.h / 2, rx: Math.max(1, (el.w - sw) / 2), ry: Math.max(1, (el.h - sw) / 2), ...paint });
+    } else if (el.type === 'line') {
+      add('line', { x1: 0, y1: el.h / 2, x2: el.w, y2: el.h / 2, stroke: el.fill, 'stroke-width': sw || 6, 'stroke-linecap': 'round' });
+    } else {
+      // Масштабируем сам контур, чтобы толщина обводки не искажалась
+      let i = 0;
+      const d = SHAPES[el.type].replace(/-?\d+(\.\d+)?/g, v => (v * (i++ % 2 ? el.h : el.w) / 100).toFixed(1));
+      add('path', { d, ...paint });
+    }
+    return svg;
+  }
+
+  function renderElement(el, assets, splitText) {
+    const root = document.createElement('div');
+    root.className = 'el';
+    root.dataset.id = el.id;
+    Object.assign(root.style, { left: el.x + 'px', top: el.y + 'px', width: el.w + 'px', height: el.h + 'px' });
+    const fx = document.createElement('div'); fx.className = 'fx';
+    const emph = document.createElement('div'); emph.className = 'emph';
+    const content = document.createElement('div'); content.className = 'content';
+    if (el.type === 'text') {
+      const t = textBox(el, splitText);
+      content.style.alignItems = 'center';
+      content.style.background = el.bg || 'transparent';
+      content.style.borderRadius = (el.radius || 0) + 'px';
+      content.appendChild(t);
+    } else if (el.type === 'image') {
+      const picture = (src, cls) => {
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = '';
+        img.className = cls;
+        img.draggable = false;
+        img.style.borderRadius = (el.radius || 0) + 'px';
+        // Подгоняем сам тег под вписанную картинку, иначе скругляется пустое поле вокруг неё
+        img.addEventListener('load', () => {
+          if (!img.naturalWidth || !img.naturalHeight) return;
+          const k = Math.min(el.w / img.naturalWidth, el.h / img.naturalHeight);
+          const w = img.naturalWidth * k, h = img.naturalHeight * k;
+          Object.assign(img.style, { width: w + 'px', height: h + 'px', margin: `${(el.h - h) / 2}px ${(el.w - w) / 2}px` });
+        });
+        content.appendChild(img);
+      };
+      picture(assets[el.asset] || '', '');
+      if (assets[el.hoverImage]) picture(assets[el.hoverImage], 'swap');
+    } else {
+      content.appendChild(shapeSvg(el));
+      if (el.hoverFill) {
+        const alt = shapeSvg({ ...el, fill: el.hoverFill });
+        alt.setAttribute('class', 'swap');
+        content.appendChild(alt);
+      }
+      const area = TEXT_AREA[el.type];
+      if (area) {
+        const label = document.createElement('div');
+        label.className = 'label';
+        const [l, t, r, b] = area.map(v => v * 100 + '%');
+        Object.assign(label.style, { left: l, top: t, width: `calc(${r} - ${l})`, height: `calc(${b} - ${t})` });
+        label.appendChild(textBox(el, false));
+        content.appendChild(label);
+      }
+    }
+    emph.appendChild(content);
+    fx.appendChild(emph);
+    root.appendChild(fx);
+    const st = baseState(el);
+    applyState(root, st);
+    return root;
+  }
+
+  const baseState = el => ({ tx: 0, ty: 0, rot: el.rot || 0, scale: 1, opacity: el.opacity ?? 1 });
+  // translate / rotate / scale — отдельные CSS-свойства, поэтому их анимации идут параллельно и не перебивают друг друга
+  const stateStyle = s => ({ translate: `${s.tx}px ${s.ty}px`, rotate: `${s.rot}deg`, scale: `${s.scale}`, opacity: s.opacity });
+  // Эффекты при наведении, которые держатся, пока курсор на предмете
+  const HOLD = {
+    grow: [{ transform: 'scale(1)' }, { transform: 'scale(1.15)' }],
+    lift: [{ transform: 'translateY(0)' }, { transform: 'translateY(-20px)' }],
+    glow: [{ filter: 'drop-shadow(0 0 0 rgba(255,210,63,0))' }, { filter: 'drop-shadow(0 0 18px rgb(255,210,63))' }]
+  };
+
+  function hoverAnimation(node, el) {
+    const content = node.querySelector('.content');
+    if (HOLD[el.hover]) return content.animate(HOLD[el.hover], { duration: 250, easing: 'ease-out', fill: 'forwards' });
+    if (!EMPHASIS[el.hover]) return null;
+    const linear = el.hover === 'spin' || el.hover === 'rainbow';
+    return content.animate(EMPHASIS[el.hover], { duration: el.hover === 'float' || el.hover === 'rainbow' ? 1600 : 800, easing: linear ? 'linear' : 'ease-in-out', iterations: el.hoverLoop ? Infinity : 1 });
+  }
+
+  // Плавная смена на вторую картинку или второй цвет
+  const swapAnimation = node => node.querySelector('.swap')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, fill: 'forwards' });
+
+  function hoverControl(node, el) {
+    let anim = null, swap = null;
+    return {
+      enter() {
+        if (swap) { swap.playbackRate = 1; swap.play(); } else swap = swapAnimation(node);
+        if (HOLD[el.hover]) {
+          if (anim) { anim.playbackRate = 1; anim.play(); } else anim = hoverAnimation(node, el);
+        } else if (!anim || anim.playState === 'finished') anim = hoverAnimation(node, el);
+        else if (el.hoverLoop) anim.effect.updateTiming({ iterations: Infinity });
+      },
+      leave() {
+        swap?.reverse();
+        if (!anim) return;
+        if (HOLD[el.hover]) anim.reverse();
+        // Повтор доигрывает текущий круг и останавливается без рывка
+        else if (el.hoverLoop) anim.effect.updateTiming({ iterations: Math.floor((anim.currentTime || 0) / anim.effect.getTiming().duration) + 1 });
+      }
+    };
+  }
+
+  // Только обычные адреса: сайт, почта, телефон. Скрипты (javascript:) не проходят
+  function safeUrl(text) {
+    let url = String(text || '').trim();
+    if (!url) return '';
+    if (/^[^\s\/:@]+@[^\s\/:@]+\.[^\s\/:@]+$/.test(url)) url = 'mailto:' + url;
+    else if (!/^(https?|mailto|tel):/i.test(url)) url = 'https://' + url;
+    try { return new URL(url).href; } catch { return ''; }
+  }
+  function openUrl(url) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.rel = 'noopener noreferrer';
+    if (/^https?:/i.test(url)) a.target = '_blank';
+    a.click();
+  }
+  // Клик по предмету со ссылкой открывает её и не листает слайд
+  function attachLinks(elements, nodeOf) {
+    for (const el of elements) {
+      const url = safeUrl(el.link);
+      if (!url) continue;
+      const node = nodeOf(el);
+      node.style.cursor = 'pointer';
+      node.title = url;
+      node.addEventListener('click', e => {
+        if (getComputedStyle(node.firstChild).visibility === 'hidden') return; // ещё не появился
+        e.stopPropagation();
+        openUrl(url);
+      });
+    }
+  }
+
+  function attachHover(elements, nodeOf) {
+    const groups = new Map();
+    for (const el of elements) {
+      const key = el.group || el.id;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(el);
+    }
+    for (const members of groups.values()) {
+      const controls = members.filter(el => el.hover || el.hoverImage || el.hoverFill).map(el => hoverControl(nodeOf(el), el));
+      if (!controls.length) continue;
+      let inside = false, timer = 0;
+      for (const el of members) {
+        nodeOf(el).addEventListener('pointerenter', () => {
+          clearTimeout(timer);
+          if (!inside) { inside = true; controls.forEach(c => c.enter()); }
+        });
+        nodeOf(el).addEventListener('pointerleave', () => {
+          // Пауза, чтобы переход курсора между соседними предметами группы не перезапускал эффект
+          timer = setTimeout(() => { inside = false; controls.forEach(c => c.leave()); }, members.length > 1 ? 150 : 0);
+        });
+      }
+    }
+  }
+
+  const MOTION_PROP = { move: 'translate', rotate: 'rotate', scale: 'scale', opacity: 'opacity' };
+  const applyState = (node, s) => Object.assign(node.style, stateStyle(s));
+
+  function renderSlide(slide, assets) {
+    const stage = document.createElement('div');
+    stage.className = 'stage';
+    stage.style.background = slide.bg2 ? `linear-gradient(135deg, ${slide.bg}, ${slide.bg2})` : slide.bg;
+    const typed = new Set(slide.anims.filter(a => a.effect === 'typewriter').map(a => a.elId));
+    for (const el of slide.elements) stage.appendChild(renderElement(el, assets, typed.has(el.id)));
+    return stage;
+  }
+
+  // Кадры появления; исчезновение — те же кадры в обратном порядке
+  function entranceFrames(effect, el) {
+    const shown = { opacity: 1, transform: 'none' };
+    const from = t => [{ opacity: 0, transform: t }, shown];
+    switch (effect) {
+      case 'fade': return [{ opacity: 0 }, { opacity: 1 }];
+      case 'flyLeft': return from(`translateX(${-(el.x + el.w + 100)}px)`);
+      case 'flyRight': return from(`translateX(${W - el.x + 100}px)`);
+      case 'flyTop': return from(`translateY(${-(el.y + el.h + 100)}px)`);
+      case 'flyBottom': return from(`translateY(${H - el.y + 100}px)`);
+      case 'zoom': return from('scale(0.1)');
+      case 'pop': return [{ opacity: 0, transform: 'scale(0.3)' }, { opacity: 1, transform: 'scale(1.15)', offset: .6 }, { transform: 'scale(0.93)', offset: .8 }, shown];
+      case 'spin': return from('rotate(-360deg) scale(0.2)');
+      case 'flip': return from('perspective(900px) rotateY(90deg)');
+      case 'blur': return [{ opacity: 0, filter: 'blur(30px)' }, { opacity: 1, filter: 'blur(0px)' }];
+      case 'wipe': return [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0% 0 0)' }];
+      default: return [{ opacity: 0 }, { opacity: 1 }];
+    }
+  }
+
+  const tf = (...list) => list.map(t => ({ transform: t }));
+  const EMPHASIS = {
+    pulse: tf('scale(1)', 'scale(1.18)', 'scale(1)'),
+    heartbeat: tf('scale(1)', 'scale(1.2)', 'scale(1)', 'scale(1.2)', 'scale(1)', 'scale(1)'),
+    shake: tf('translateX(0)', 'translateX(-18px)', 'translateX(16px)', 'translateX(-12px)', 'translateX(8px)', 'translateX(0)'),
+    bounce: tf('translateY(0)', 'translateY(-50px)', 'translateY(0)', 'translateY(-20px)', 'translateY(0)'),
+    swing: tf('rotate(0deg)', 'rotate(15deg)', 'rotate(-12deg)', 'rotate(7deg)', 'rotate(-4deg)', 'rotate(0deg)'),
+    spin: tf('rotate(0deg)', 'rotate(360deg)'),
+    float: tf('translateY(0)', 'translateY(-16px)', 'translateY(0)'),
+    jelly: tf('scale(1,1)', 'scale(1.25,.75)', 'scale(.8,1.2)', 'scale(1.1,.9)', 'scale(1,1)'),
+    flash: [{ opacity: 1 }, { opacity: 0 }, { opacity: 1 }, { opacity: 0 }, { opacity: 1 }],
+    rainbow: [{ filter: 'hue-rotate(0deg)' }, { filter: 'hue-rotate(360deg)' }]
+  };
+
+
+  // Разбиваем анимации на шаги: каждый шаг (кроме нулевого, автоматического) ждёт клика
+  function buildSteps(anims) {
+    const steps = [[]];
+    for (const a of anims) {
+      if (a.trigger === 'click') steps.push([]);
+      steps[steps.length - 1].push(a);
+    }
+    return steps;
+  }
+
+  class SlidePlayer {
+    constructor(slide, assets) {
+      this.slide = slide;
+      this.stage = renderSlide(slide, assets);
+      this.steps = buildSteps(slide.anims);
+      this.done = 0; // сколько шагов уже запущено
+      this.running = [];
+      this.items = new Map();
+      for (const el of slide.elements) {
+        const node = [...this.stage.children].find(n => n.dataset.id === el.id);
+        const item = { el, node, fx: node.firstChild, emph: node.firstChild.firstChild, state: baseState(el), loops: [] };
+        const first = slide.anims.find(a => a.elId === el.id && (a.kind === 'in' || a.kind === 'out'));
+        if (first && first.kind === 'in') item.fx.style.visibility = 'hidden';
+        this.items.set(el.id, item);
+      }
+      attachHover(slide.elements, el => this.items.get(el.id).node);
+      attachLinks(slide.elements, el => this.items.get(el.id).node);
+    }
+    get hasNext() { return this.done < this.steps.length; }
+
+    start() { this.next(); }
+
+    // Мгновенно доводит уже запущенные (не бесконечные) анимации до конца
+    finish() {
+      for (const r of this.running) { r.commit(); r.anims.forEach(x => x.cancel()); }
+      this.running = [];
+    }
+
+    next(instant) {
+      if (!this.hasNext) return false;
+      this.finish();
+      const step = this.steps[this.done++];
+      let prevStart = 0, end = 0;
+      const usedFx = new Set();
+      for (const a of step) {
+        const base = a.trigger === 'after' ? end : a.trigger === 'with' ? prevStart : 0;
+        const delay = base + (+a.delay || 0) * 1000;
+        const duration = Math.max(1, (+a.duration || 0) * 1000);
+        prevStart = delay;
+        const loop = a.kind === 'emph' && a.loop;
+        end = Math.max(end, delay + (loop ? duration : duration * (a.kind === 'emph' ? (+a.repeat || 1) : 1)));
+        const item = this.items.get(a.elId);
+        if (item) this.play(a, item, instant ? 0 : delay, instant ? 1 : duration, usedFx, instant);
+      }
+      if (instant) this.finish();
+      return true;
+    }
+
+    play(a, item, delay, duration, usedFx, instant) {
+      const { el, fx, emph, node } = item;
+      const easing = a.easing || 'ease-out';
+      if (a.kind === 'in' || a.kind === 'out') {
+        const isIn = a.kind === 'in';
+        const fill = isIn && !usedFx.has(el.id) ? 'both' : 'forwards';
+        usedFx.add(el.id);
+        const commit = () => { fx.style.visibility = isIn ? '' : 'hidden'; };
+        if (isIn) fx.style.visibility = '';
+        let anims;
+        const chars = a.effect === 'typewriter' ? [...fx.querySelectorAll('.txt > span')] : [];
+        if (chars.length) {
+          const per = duration / chars.length;
+          anims = chars.map((c, i) => c.animate([{ opacity: isIn ? 0 : 1 }, { opacity: isIn ? 1 : 0 }],
+            { duration: 1, delay: delay + per * (isIn ? i : chars.length - 1 - i), fill }));
+        } else {
+          let frames = entranceFrames(a.effect, el);
+          if (!isIn) frames = frames.slice().reverse().map(f => { const { offset, ...rest } = f; return rest; });
+          anims = [fx.animate(frames, { duration, delay, easing, fill })];
+        }
+        this.track(anims, commit);
+      } else if (a.kind === 'emph') {
+        const opts = { duration: Math.max(1, (+a.duration || 1) * 1000), delay, easing: a.effect === 'spin' || a.effect === 'rainbow' ? 'linear' : 'ease-in-out', iterations: a.loop ? Infinity : (+a.repeat || 1) };
+        if (instant && !a.loop) return;
+        const anim = emph.animate(EMPHASIS[a.effect] || EMPHASIS.pulse, opts);
+        if (a.loop) item.loops.push(anim); else this.track([anim], () => {});
+      } else if (MOTION_PROP[a.effect]) {
+        const from = { ...item.state };
+        const to = { ...from };
+        if (a.effect === 'move') { to.tx += +a.dx || 0; to.ty += +a.dy || 0; }
+        if (a.effect === 'rotate') to.rot += +a.angle || 0;
+        if (a.effect === 'scale') to.scale *= +a.factor || 1;
+        if (a.effect === 'opacity') to.opacity = +a.to;
+        item.state = to;
+        const prop = MOTION_PROP[a.effect];
+        const anim = node.animate([{ [prop]: stateStyle(from)[prop] }, { [prop]: stateStyle(to)[prop] }], { duration, delay, easing, fill: 'forwards' });
+        this.track([anim], () => applyState(node, to));
+      }
+    }
+
+    track(anims, commit) { this.running.push({ anims, commit }); }
+
+    destroy() {
+      this.finish();
+      for (const item of this.items.values()) item.loops.forEach(x => x.cancel());
+    }
+  }
+
+  const TRANSITIONS = {
+    none: null,
+    fade: [[{ opacity: 0 }, { opacity: 1 }], null],
+    push: [[{ transform: 'translateX(100%)' }, { transform: 'none' }], [{ transform: 'none' }, { transform: 'translateX(-100%)' }]],
+    up: [[{ transform: 'translateY(100%)' }, { transform: 'none' }], [{ transform: 'none' }, { transform: 'translateY(-100%)' }]],
+    zoom: [[{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'none' }], [{ opacity: 1 }, { opacity: 0 }]],
+    flip: [[{ opacity: 0, transform: 'perspective(1600px) rotateY(-90deg)' }, { opacity: 0, transform: 'perspective(1600px) rotateY(-90deg)', offset: .5 }, { opacity: 1, transform: 'none' }],
+      [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'perspective(1600px) rotateY(90deg)', offset: .5 }, { opacity: 0 }]],
+    circle: [[{ clipPath: 'circle(0% at 50% 50%)' }, { clipPath: 'circle(75% at 50% 50%)' }], null]
+  };
+
+  // Полноэкранный показ всей презентации внутри host
+  function createShow(deck, host, startIndex = 0, onSlide) {
+    const view = document.createElement('div');
+    Object.assign(view.style, { position: 'absolute', width: W + 'px', height: H + 'px', overflow: 'hidden', transformOrigin: '0 0' });
+    host.textContent = '';
+    host.appendChild(view);
+    let index = 0, player = null, timer = 0;
+
+    const fit = () => {
+      const k = Math.min(host.clientWidth / W, host.clientHeight / H);
+      view.style.transform = `scale(${k})`;
+      view.style.left = (host.clientWidth - W * k) / 2 + 'px';
+      view.style.top = (host.clientHeight - H * k) / 2 + 'px';
+    };
+
+    function open(i, { transition = true, completed = false } = {}) {
+      clearTimeout(timer);
+      const old = player;
+      index = i;
+      onSlide?.(i);
+      const slide = deck.slides[i];
+      player = new SlidePlayer(slide, deck.assets);
+      Object.assign(player.stage.style, { position: 'absolute', left: 0, top: 0 });
+      const tr = transition && old ? TRANSITIONS[slide.transition] : null;
+      while (view.children.length > (old ? 1 : 0)) view.firstChild.remove();
+      view.appendChild(player.stage);
+      const current = player;
+      const begin = () => {
+        if (old) { old.destroy(); old.stage.remove(); }
+        if (current !== player) return;
+        if (completed) while (current.hasNext) current.next(true);
+        else current.start();
+      };
+      if (tr) {
+        const opts = { duration: 700, easing: 'ease-in-out', fill: 'both' };
+        const a = current.stage.animate(tr[0], opts);
+        if (tr[1]) old.stage.animate(tr[1], opts);
+        timer = setTimeout(() => { a.cancel(); begin(); }, 700);
+      } else begin();
+    }
+
+    const api = {
+      next() {
+        if (player.done === 0) return; // ещё идёт переход
+        if (player.hasNext) player.next();
+        else if (index < deck.slides.length - 1) open(index + 1);
+      },
+      prev() {
+        if (player.done > 1) {
+          const target = player.done - 1;
+          open(index, { transition: false, completed: false });
+          while (player.done < target) player.next(true);
+        } else if (index > 0) open(index - 1, { transition: false, completed: true });
+      },
+      goto(i) { open(Math.max(0, Math.min(deck.slides.length - 1, i)), { transition: false }); },
+      destroy() {
+        clearTimeout(timer);
+        removeEventListener('resize', fit);
+        removeEventListener('keydown', onKey, true);
+        host.removeEventListener('click', onClick);
+        if (player) player.destroy();
+        host.textContent = '';
+      }
+    };
+
+    function onKey(e) {
+      if ([RTL ? 'ArrowLeft' : 'ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown'].includes(e.key)) api.next();
+      else if ([RTL ? 'ArrowRight' : 'ArrowLeft', 'ArrowUp', 'Backspace', 'PageUp'].includes(e.key)) api.prev();
+      else if (e.key === 'Home') api.goto(0);
+      else if (e.key === 'End') api.goto(deck.slides.length - 1);
+      else return;
+      e.preventDefault();
+    }
+    const onClick = e => ((RTL ? host.clientWidth - e.clientX : e.clientX) < host.clientWidth * .15 ? api.prev() : api.next());
+
+    addEventListener('resize', fit);
+    addEventListener('keydown', onKey, true);
+    host.addEventListener('click', onClick);
+    fit();
+    open(startIndex, { transition: false });
+    api.refit = fit;
+    return api;
+  }
+
+  return { W, H, SHAPES, TEXT_AREA, safeUrl, openUrl, hoverAnimation, swapAnimation, renderSlide, SlidePlayer, createShow, buildSteps };
+}
+
+const FONTS = [
+  ['system-ui, sans-serif', ''], ['Georgia, serif', ''], ['"Courier New", monospace', ''],
+  ['Impact, "Arial Narrow", sans-serif', ''], ['"Comic Sans MS", "Comic Neue", cursive', '']
+];
+const IN_OUT = [['fade', ''], ['flyLeft', ''], ['flyRight', ''], ['flyTop', ''], ['flyBottom', ''],
+  ['zoom', ''], ['pop', ''], ['spin', ''], ['flip', ''], ['blur', ''], ['wipe', ''], ['typewriter', '']];
+const EFFECTS = {
+  in: IN_OUT,
+  out: IN_OUT.map(([k, n]) => [k, n.replace('', '').replace('', '').replace('', '')]),
+  emph: [['pulse', ''], ['heartbeat', ''], ['shake', ''], ['bounce', ''], ['swing', ''], ['spin', ''],
+    ['float', ''], ['jelly', ''], ['flash', ''], ['rainbow', '']],
+  path: [['move', ''], ['rotate', ''], ['scale', ''], ['opacity', '']]
+};
+const KINDS = { in: ['', '#4cd97b'], emph: ['', '#ffb020'], path: ['', '#6c8cff'], out: ['', '#ff6b6b'] };
+const TRIGGERS = [['click', ''], ['with', ''], ['after', '']];
+const TRANSITION_NAMES = [['none', ''], ['fade', ''], ['push', ''], ['up', ''], ['zoom', ''], ['flip', ''], ['circle', '']];
+const HOVER = [['', ''], ['grow', ''], ['lift', ''], ['glow', ''], ...EFFECTS.emph];
+const HOLD_EFFECTS = ['grow', 'lift', 'glow'];
+const effectName = a => (EFFECTS[a.kind].find(e => e[0] === a.effect) || ['', a.effect])[1];
+
+/* ---------- модель ---------- */
+const newSlide = (bg = '#ffffff') => ({ id: uid(), bg, bg2: '', transition: 'fade', elements: [], anims: [] });
+
+function makeElement(type, extra = {}) {
+  const el = { id: uid(), type, x: 440, y: 260, w: 400, h: 200, rot: 0, opacity: 1, hover: '', hoverLoop: false, group: '', link: '' };
+  if (type === 'image') Object.assign(el, { cut: false, hoverImage: '' });
+  if (type === 'text') Object.assign(el, { text: '', size: 48, color: '#1c2030', align: 'center', font: FONTS[0][0], bold: false, italic: false, bg: '', radius: 0, h: 100, y: 310 });
+  else if (type === 'image') Object.assign(el, { asset: '', radius: 0 });
+  else Object.assign(el, { fill: '#6c8cff', stroke: '#1c2030', strokeWidth: 0, radius: type === 'rect' ? 16 : 0, hoverFill: '' });
+  if (R.TEXT_AREA[type]) Object.assign(el, { text: '', size: 32, color: '#ffffff', align: 'center', font: FONTS[0][0], bold: false, italic: false });
+  if (['ellipse', 'triangle', 'star', 'heart'].includes(type)) Object.assign(el, { x: 540, w: 200 });
+  if (type === 'line') Object.assign(el, { h: 24, y: 348, strokeWidth: 8 });
+  return Object.assign(el, extra);
+}
+
+function makeAnim(elId, kind, effect, extra = {}) {
+  return Object.assign({ id: uid(), elId, kind, effect, trigger: 'click', duration: kind === 'emph' ? 1 : .8, delay: 0, easing: 'ease-out', repeat: 1, loop: false, dx: 300, dy: 0, angle: 360, factor: 1.5, to: .3 }, extra);
+}
+
+// Проверка загруженных данных: берём только известные поля нужных типов
+function normalizeDeck(d) {
+  if (!d || !Array.isArray(d.slides) || !d.slides.length) throw new Error('אין שקופיות בקובץ');
+  const num = (v, def) => (Number.isFinite(+v) ? +v : def);
+  const assets = {};
+  for (const [k, v] of Object.entries(d.assets || {})) if (typeof v === 'string' && v.startsWith('data:image/')) assets[k] = v;
+  const types = ['text', 'image', 'rect', 'ellipse', 'triangle', 'star', 'arrow', 'heart', 'line'];
+  const fill = (def, src) => {
+    const out = {};
+    for (const k in def) {
+      const v = src[k];
+      out[k] = typeof def[k] === 'number' ? num(v, def[k]) : typeof def[k] === 'boolean' ? !!v : typeof v === 'string' ? v : def[k];
+    }
+    return out;
+  };
+  const slides = d.slides.map(s => {
+    const elements = (s.elements || []).filter(e => types.includes(e.type)).map(e => fill(makeElement(e.type), e));
+    const ids = new Set(elements.map(e => e.id));
+    const anims = (s.anims || []).filter(a => ids.has(a.elId) && EFFECTS[a.kind]?.some(x => x[0] === a.effect))
+      .map(a => fill(makeAnim(a.elId, a.kind, a.effect), a));
+    return { ...fill(newSlide(), s), elements, anims };
+  });
+  return { name: String(d.name || 'מצגת'), slides, assets };
+}
+
+async function unzip(buffer) {
+  const view = new DataView(buffer), bytes = new Uint8Array(buffer);
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error('זה לא קובץ PPTX');
+  const files = new Map();
+  let at = view.getUint32(end + 16, true);
+  for (let i = view.getUint16(end + 10, true); i > 0; i--) {
+    const method = view.getUint16(at + 10, true), size = view.getUint32(at + 20, true), local = view.getUint32(at + 42, true);
+    const nameLength = view.getUint16(at + 28, true);
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const data = bytes.subarray(start, start + size);
+    const read = async () => method === 0 ? data
+      : new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    read.sum = view.getUint32(at + 16, true);
+    files.set(name, read);
+    at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  return files;
+}
+
+async function importPptx(file) {
+  const files = await unzip(await file.arrayBuffer());
+  async function dataUrl(path) {
+    const type = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', svg: 'svg+xml', bmp: 'bmp' }[path.split('.').pop().toLowerCase()];
+    if (!type || !files.has(path)) return null;
+    const blob = new Blob([await files.get(path)()], { type: 'image/' + type });
+    return new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(blob); });
+  }
+  const doc = async path => files.has(path) ? new DOMParser().parseFromString(new TextDecoder().decode(await files.get(path)()), 'application/xml') : null;
+  const all = (node, name) => [...node.getElementsByTagNameNS('*', name)];
+  const one = (node, name) => node.getElementsByTagNameNS('*', name)[0];
+  const rid = (node, name) => node.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', name);
+  const linksOf = async path => {
+    const cutAt = path.lastIndexOf('/');
+    const xmlDoc = await doc(`${path.slice(0, cutAt)}/_rels/${path.slice(cutAt + 1)}.rels`);
+    const resolve = t => new URL(t, 'http://z/' + path).pathname.slice(1);
+    return new Map(xmlDoc ? all(xmlDoc, 'Relationship').map(r => [r.getAttribute('Id'), r.getAttribute('TargetMode') === 'External' ? r.getAttribute('Target') : resolve(r.getAttribute('Target'))]) : []);
+  };
+
+  // Файл, сохранённый этим приложением и не изменённый с тех пор, восстанавливается полностью
+  const stored = (await doc('customXml/item1.xml'))?.documentElement;
+  const ours = stored?.namespaceURI === 'urn:slidemaker:project';
+  if (ours) {
+    const project = JSON.parse(stored.textContent);
+    if (project.sum === slideSum([...files].map(([name, read]) => [name, read.sum]))) {
+      const restored = {};
+      for (const [id, path] of Object.entries(project.assets)) if (files.has(path)) restored[id] = await dataUrl(path);
+      return normalizeDeck({ ...project, assets: restored });
+    }
+  }
+
+  const presentation = await doc('ppt/presentation.xml');
+  if (!presentation) throw new Error('זה לא קובץ PowerPoint');
+  const size = one(presentation, 'sldSz');
+  const cx = +size.getAttribute('cx'), cy = +size.getAttribute('cy');
+  const k = Math.min(R.W / cx, R.H / cy), left = (R.W - cx * k) / 2, top = (R.H - cy * k) / 2;
+  const slideLinks = await linksOf('ppt/presentation.xml');
+  const assets = {}, byPath = new Map();
+
+  async function asset(path) {
+    if (byPath.has(path)) return byPath.get(path);
+    const data = await dataUrl(path);
+    if (!data) return null;
+    const id = uid();
+    assets[id] = data;
+    byPath.set(path, id);
+    return id;
+  }
+  const box = node => {
+    const xfrm = one(node, 'xfrm'), off = xfrm && one(xfrm, 'off'), ext = xfrm && one(xfrm, 'ext');
+    if (!off || !ext) return null;
+    return { x: left + off.getAttribute('x') * k, y: top + off.getAttribute('y') * k, w: ext.getAttribute('cx') * k, h: ext.getAttribute('cy') * k, rot: (+xfrm.getAttribute('rot') || 0) / 60000 };
+  };
+
+  const slides = [];
+  for (const entry of all(presentation, 'sldId')) {
+    const path = slideLinks.get(rid(entry, 'id'));
+    const xmlDoc = await doc(path);
+    if (!xmlDoc || (ours && xmlDoc.documentElement.getAttribute('show') === '0')) continue; // скрытые копии для наведения
+    const links = await linksOf(path);
+    const s = newSlide();
+    s.transition = 'none';
+    const clickUrl = node => {
+      const hl = one(node, 'hlinkClick');
+      const url = hl && links.get(rid(hl, 'id'));
+      return /^(https?|mailto|tel):/i.test(url || '') ? url : '';
+    };
+    const addPicture = async (node, place) => {
+      const blip = one(node, 'blip');
+      const id = blip && await asset(links.get(rid(blip, 'embed')) || '');
+      if (id && place) s.elements.push(makeElement('image', { ...place, asset: id, link: clickUrl(node) }));
+    };
+    const bg = one(xmlDoc, 'bg');
+    if (bg) {
+      await addPicture(bg, { x: left, y: top, w: cx * k, h: cy * k });
+      const color = one(bg, 'srgbClr');
+      if (color) s.bg = '#' + color.getAttribute('val');
+    }
+    const tree = one(xmlDoc, 'spTree');
+    for (const node of tree ? all(tree, '*').filter(n => n.localName === 'pic' || n.localName === 'sp') : []) {
+      const place = box(node);
+      if (node.localName === 'pic' || one(node, 'blip')) { await addPicture(node, place); continue; }
+      const text = all(node, 'p').map(p => all(p, 't').map(t => t.textContent).join('')).join('\n').trim();
+      if (!text || !place) continue;
+      const run = one(node, 'rPr'), color = run && one(run, 'srgbClr');
+      s.elements.push(makeElement('text', { ...place, text, link: clickUrl(node), size: run?.getAttribute('sz') ? run.getAttribute('sz') / 100 * 12700 * k : 28, color: color ? '#' + color.getAttribute('val') : '#1c2030', align: 'left' }));
+    }
+    slides.push(s);
+  }
+  const deckFromSlides = normalizeDeck({ name: file.name.replace(/\.pptx$/i, ''), slides, assets });
+  deckFromSlides.changedOutside = ours;
+  deckFromSlides.foreign = !ours;
+  return deckFromSlides;
+}
+
+const slideSum = entries => entries.filter(([name]) => /^ppt\/slides\/slide\d+\.xml$/.test(name)).map(([name, sum]) => name + ':' + sum).sort().join();
+
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/';
+const PDFJS_FILES = [
+  ['legacy/build/pdf.min.mjs', '522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42'],
+  ['legacy/build/pdf.worker.min.mjs', 'b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31']
+];
+let pdfLib = null;
+
+async function loadPdfJs() {
+  if (pdfLib) return pdfLib;
+  const urls = await Promise.all(PDFJS_FILES.map(async ([path, hash]) => {
+    let bytes;
+    try {
+      const response = await fetch(PDFJS + path);
+      if (!response.ok) throw new Error(response.status);
+      bytes = await response.arrayBuffer();
+    } catch {
+      throw new Error('לפתיחת PDF נדרש אינטרנט (או הורידו מ-NotebookLM גרסת PPTX)');
+    }
+    const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+    if (sum !== hash) throw new Error('הספרייה לקריאת PDF הורדה עם שגיאה');
+    return URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' }));
+  }));
+  const lib = await import(urls[0]);
+  lib.GlobalWorkerOptions.workerSrc = urls[1];
+  return (pdfLib = lib);
+}
+
+// Каждая страница PDF становится слайдом-картинкой
+async function importPdf(file) {
+  const lib = await loadPdfJs();
+  const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: PDFJS + 'cmaps/', cMapPacked: true, standardFontDataUrl: PDFJS + 'standard_fonts/', wasmUrl: PDFJS + 'wasm/' });
+  const slides = [], assets = {};
+  try {
+    const pdf = await task.promise;
+    for (let n = 1; n <= pdf.numPages; n++) {
+      status(`טוען PDF: עמוד ${n} מתוך ${pdf.numPages}…`);
+      const page = await pdf.getPage(n);
+      const size = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(2560 / size.width, 1440 / size.height) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      await page.render({ canvas, viewport }).promise;
+      const id = uid();
+      assets[id] = canvas.toDataURL('image/jpeg', .92);
+      const k = Math.min(R.W / size.width, R.H / size.height), w = size.width * k, ht = size.height * k;
+      const s = newSlide();
+      s.transition = 'none';
+      s.elements.push(makeElement('image', { asset: id, x: (R.W - w) / 2, y: (R.H - ht) / 2, w, h: ht }));
+      slides.push(s);
+    }
+  } finally {
+    await task.destroy();
+  }
+  return normalizeDeck({ name: file.name.replace(/\.pdf$/i, ''), slides, assets });
+}
+
+const R = createRuntime();
+const $ = s => document.querySelector(s);
+const uid = () => Math.random().toString(36).slice(2, 10);
+const status = (text, error) => {
+  $('#status').textContent = text;
+  $('#status').className = error ? 'error' : 'muted';
+};
+
+let deck = null, show = null, current = 0, idleTimer = 0, noteTimer = 0, loading = false;
+
+function update(i) {
+  current = i;
+  $('#counter').textContent = `שקופית ${i + 1} מתוך ${deck.slides.length}`;
+}
+
+// Панель управления прячется, пока мышь не двигается
+function wake() {
+  $('#bar').classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { if (!$('#bar').matches(':hover')) $('#bar').classList.add('idle'); else wake(); }, 2500);
+}
+
+function present(loaded) {
+  const notice = loaded.changedOutside ? 'הקובץ שונה בתוכנה אחרת, ולכן מוצגים רק תמונות וטקסטים, בלי הנפשות.'
+    : loaded.foreign ? 'קובץ PowerPoint מתוכנה אחרת: מוצגים רק תמונות וטקסטים פשוטים.' : '';
+  if (show) show.destroy();
+  deck = loaded;
+  document.title = deck.name + ' — מציג מצגות';
+  $('#start').hidden = true;
+  $('#show').hidden = false;
+  $('#bar').hidden = false;
+  show = R.createShow(deck, $('#show'), 0, update);
+  clearTimeout(noteTimer);
+  $('#note').textContent = notice;
+  $('#note').hidden = !notice;
+  noteTimer = setTimeout(() => { $('#note').hidden = true; }, 6000);
+  wake();
+}
+
+function close() {
+  if (show) show.destroy();
+  show = null;
+  $('#show').hidden = $('#bar').hidden = $('#note').hidden = true;
+  $('#start').hidden = false;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+
+async function openFile(file) {
+  if (loading) return;
+  const kind = /\.(pdf|pptx|json)$/i.exec(file.name)?.[1].toLowerCase();
+  if (show) close();
+  if (!kind) return status('אפשר לפתוח רק PDF, PPTX או פרויקט JSON.', true);
+  loading = true;
+  try {
+    status('טוען…');
+    const loaded = kind === 'pdf' ? await importPdf(file) : kind === 'pptx' ? await importPptx(file) : normalizeDeck(JSON.parse(await file.text()));
+    status('');
+    present(loaded);
+  } catch (err) {
+    console.error(err);
+    status('פתיחת הקובץ נכשלה: ' + err.message, true);
+  } finally {
+    loading = false;
+  }
+}
+
+const toggleFullscreen = () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+};
+const onButton = (id, fn) => { $(id).onclick = e => { e.currentTarget.blur(); fn(); }; };
+onButton('#bOpen', () => $('#fOpen').click());
+onButton('#bOther', () => { close(); status(''); $('#fOpen').click(); });
+onButton('#bNext', () => show?.next());
+onButton('#bPrev', () => show?.prev());
+onButton('#bFull', toggleFullscreen);
+$('#fOpen').onchange = e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (file) openFile(file);
+};
+addEventListener('keydown', e => { if (show && e.code === 'KeyF' && !e.ctrlKey && !e.metaKey) toggleFullscreen(); });
+addEventListener('pointermove', () => { if (show) wake(); });
+addEventListener('pointerdown', () => { if (show) wake(); });
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => {
+  e.preventDefault();
+  document.body.classList.remove('drag');
+  const file = e.dataTransfer.files[0];
+  if (file) openFile(file);
+});
+</script>
+</body>
+</html>

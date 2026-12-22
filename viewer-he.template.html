@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מציג מצגות</title>
+<style>
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#14161c; color:#e8eaf0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  [hidden] { display:none !important; }
+  button { font:inherit; color:inherit; background:#272b37; border:1px solid #343948; border-radius:8px; padding:8px 14px; cursor:pointer; white-space:nowrap; }
+  button:hover { border-color:#6c8cff; }
+  button:disabled { opacity:.35; cursor:default; border-color:#343948; }
+  button.primary { background:#6c8cff; border-color:#6c8cff; color:#fff; font-weight:600; font-size:18px; padding:12px 28px; }
+  #start { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:20px; }
+  .card { width:min(520px, 100%); text-align:center; border:2px dashed #343948; border-radius:18px; padding:42px 24px; }
+  body.drag .card { border-color:#6c8cff; background:#6c8cff18; }
+  h1 { margin:0 0 6px; font-size:30px; }
+  .muted { color:#8d94a8; }
+  #status { min-height:1.5em; margin-top:14px; }
+  #status.error { color:#ff6b6b; }
+  #show { position:fixed; inset:0; background:#000; cursor:pointer; direction:ltr; }
+  #bar { position:fixed; bottom:14px; left:50%; transform:translateX(-50%); z-index:10; width:max-content; display:flex; gap:8px; align-items:center; max-width:calc(100% - 20px); flex-wrap:wrap; justify-content:center; padding:8px 10px; background:#1d2029ee; border:1px solid #343948; border-radius:12px; transition:opacity .3s; }
+  #bar.idle { opacity:0; pointer-events:none; }
+  #counter { min-width:130px; text-align:center; }
+  #note { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:10; width:max-content; max-width:calc(100% - 20px); text-align:center; padding:8px 14px; background:#3a2f10; border:1px solid #ffb020; border-radius:10px; }
+/*SLIDE_CSS*/
+</style>
+</head>
+<body>
+<div id="start">
+  <div class="card">
+    <h1>מציג מצגות</h1>
+    <p class="muted">בחרו קובץ PPTX, PDF או פרויקט JSON, או גררו אותו לכאן</p>
+    <button id="bOpen" class="primary">📂 פתיחת מצגת</button>
+    <div id="status" class="muted" role="status"></div>
+  </div>
+</div>
+<div id="show" hidden></div>
+<div id="note" hidden></div>
+<div id="bar" hidden>
+  <button id="bPrev" title="→">→ הקודם</button>
+  <span id="counter"></span>
+  <button id="bNext" title="←">הבא ←</button>
+  <button id="bFull" title="F">⛶ מסך מלא</button>
+  <button id="bOther">📂 קובץ אחר</button>
+</div>
+<input type="file" id="fOpen" accept=".pdf,.pptx,.json,application/pdf,application/json" hidden>
+
+<script>
+'use strict';
+/*SHARED*/
+const R = createRuntime();
+const $ = s => document.querySelector(s);
+const uid = () => Math.random().toString(36).slice(2, 10);
+const status = (text, error) => {
+  $('#status').textContent = text;
+  $('#status').className = error ? 'error' : 'muted';
+};
+
+let deck = null, show = null, current = 0, idleTimer = 0, noteTimer = 0, loading = false;
+
+function update(i) {
+  current = i;
+  $('#counter').textContent = `שקופית ${i + 1} מתוך ${deck.slides.length}`;
+}
+
+// Панель управления прячется, пока мышь не двигается
+function wake() {
+  $('#bar').classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { if (!$('#bar').matches(':hover')) $('#bar').classList.add('idle'); else wake(); }, 2500);
+}
+
+function present(loaded) {
+  const notice = loaded.changedOutside ? 'הקובץ שונה בתוכנה אחרת, ולכן מוצגים רק תמונות וטקסטים, בלי הנפשות.'
+    : loaded.foreign ? 'קובץ PowerPoint מתוכנה אחרת: מוצגים רק תמונות וטקסטים פשוטים.' : '';
+  if (show) show.destroy();
+  deck = loaded;
+  document.title = deck.name + ' — מציג מצגות';
+  $('#start').hidden = true;
+  $('#show').hidden = false;
+  $('#bar').hidden = false;
+  show = R.createShow(deck, $('#show'), 0, update);
+  clearTimeout(noteTimer);
+  $('#note').textContent = notice;
+  $('#note').hidden = !notice;
+  noteTimer = setTimeout(() => { $('#note').hidden = true; }, 6000);
+  wake();
+}
+
+function close() {
+  if (show) show.destroy();
+  show = null;
+  $('#show').hidden = $('#bar').hidden = $('#note').hidden = true;
+  $('#start').hidden = false;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+
+async function openFile(file) {
+  if (loading) return;
+  const kind = /\.(pdf|pptx|json)$/i.exec(file.name)?.[1].toLowerCase();
+  if (show) close();
+  if (!kind) return status('אפשר לפתוח רק PDF, PPTX או פרויקט JSON.', true);
+  loading = true;
+  try {
+    status('טוען…');
+    const loaded = kind === 'pdf' ? await importPdf(file) : kind === 'pptx' ? await importPptx(file) : normalizeDeck(JSON.parse(await file.text()));
+    status('');
+    present(loaded);
+  } catch (err) {
+    console.error(err);
+    status('פתיחת הקובץ נכשלה: ' + err.message, true);
+  } finally {
+    loading = false;
+  }
+}
+
+const toggleFullscreen = () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+};
+const onButton = (id, fn) => { $(id).onclick = e => { e.currentTarget.blur(); fn(); }; };
+onButton('#bOpen', () => $('#fOpen').click());
+onButton('#bOther', () => { close(); status(''); $('#fOpen').click(); });
+onButton('#bNext', () => show?.next());
+onButton('#bPrev', () => show?.prev());
+onButton('#bFull', toggleFullscreen);
+$('#fOpen').onchange = e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (file) openFile(file);
+};
+addEventListener('keydown', e => { if (show && e.code === 'KeyF' && !e.ctrlKey && !e.metaKey) toggleFullscreen(); });
+addEventListener('pointermove', () => { if (show) wake(); });
+addEventListener('pointerdown', () => { if (show) wake(); });
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => {
+  e.preventDefault();
+  document.body.classList.remove('drag');
+  const file = e.dataTransfer.files[0];
+  if (file) openFile(file);
+});
+</script>
+</body>
+</html>
