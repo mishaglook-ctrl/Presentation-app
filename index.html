@@ -1,0 +1,1240 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Слайдмейкер — презентации с анимациями</title>
+<style>
+  :root { --bg:#14161c; --panel:#1d2029; --panel2:#272b37; --line:#343948; --text:#e8eaf0; --muted:#8d94a8; --accent:#6c8cff; --danger:#ff6b6b; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, input, select, textarea { font:inherit; color:inherit; }
+  button { background:var(--panel2); border:1px solid var(--line); border-radius:7px; padding:6px 9px; cursor:pointer; white-space:nowrap; }
+  button:hover { border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; border-color:var(--line); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger:hover { border-color:var(--danger); color:var(--danger); }
+  input, select, textarea { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:4px 7px; width:100%; min-width:0; }
+  input[type=color] { padding:2px; height:28px; cursor:pointer; }
+  input[type=checkbox] { width:auto; }
+  #app { display:grid; grid-template-rows:auto 1fr; grid-template-columns:184px 1fr 300px; height:100%; }
+  header { grid-column:1/-1; display:flex; gap:5px; align-items:center; flex-wrap:wrap; padding:8px 10px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header .sep { width:1px; height:24px; background:var(--line); margin:0 2px; }
+  header .spacer { flex:1; }
+  #deckName { width:150px; font-weight:600; }
+  #slides { overflow-y:auto; background:var(--panel); border-right:1px solid var(--line); padding:10px; }
+  .thumb { display:flex; gap:6px; margin-bottom:8px; cursor:pointer; }
+  .thumb > span { width:14px; color:var(--muted); text-align:right; }
+  .thumb .frame { width:140px; height:79px; border-radius:5px; overflow:hidden; outline:2px solid transparent; position:relative; flex:none; }
+  .thumb.on .frame { outline-color:var(--accent); }
+  .thumb .stage { transform:scale(.109375); transform-origin:0 0; pointer-events:none; }
+  .slidebtns { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; padding-left:20px; }
+  .slidebtns button { padding:4px 0; }
+  main { position:relative; overflow:hidden; min-width:0; }
+  #canvasWrap { position:absolute; box-shadow:0 10px 40px #0008; }
+  #canvas { position:relative; width:1280px; height:720px; transform-origin:0 0; touch-action:none; }
+  .stage { position:relative; width:1280px; height:720px; overflow:hidden; }
+  #canvas .el { cursor:move; }
+  .el { position:absolute; }
+  .el .fx, .el .emph, .el .content { width:100%; height:100%; }
+  .el .content { display:flex; overflow:hidden; }
+  .el .content > svg, .el .content > img { width:100%; height:100%; display:block; overflow:visible; }
+  .el .content > img { object-fit:contain; -webkit-user-drag:none; user-select:none; }
+  .el .txt { width:100%; white-space:pre-wrap; overflow-wrap:break-word; outline:none; padding:4px 8px; }
+  .el .txt[contenteditable] { cursor:text; user-select:text; }
+  #overlay { position:absolute; inset:0; overflow:visible; pointer-events:none; }
+  .box { position:absolute; border:1.5px solid var(--accent); pointer-events:none; }
+  .handle { position:absolute; width:12px; height:12px; background:#fff; border:2px solid var(--accent); border-radius:3px; pointer-events:auto; }
+  .handle.rot { border-radius:50%; cursor:grab; }
+  .ghost { position:absolute; border:2px dashed #ffb020; background:#ffb02022; pointer-events:auto; cursor:move; display:flex; align-items:center; justify-content:center; color:#ffb020; font-weight:700; }
+  .guide { position:absolute; background:#ff3d81; }
+  #status { position:absolute; left:12px; bottom:8px; color:var(--muted); pointer-events:none; }
+  aside { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  .tabs { display:flex; padding:8px 8px 0; gap:4px; }
+  .tabs button { flex:1; }
+  #props { overflow-y:auto; padding:10px; flex:1; }
+  h4 { margin:14px 0 6px; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  h4:first-child { margin-top:0; }
+  .row { display:grid; grid-template-columns:96px 1fr; gap:6px; align-items:center; margin-bottom:6px; }
+  .row > label { color:var(--muted); }
+  .btns { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:6px; }
+  .btns button { flex:1; }
+  .anim { border:1px solid var(--line); border-radius:8px; padding:7px 9px; margin-bottom:5px; cursor:pointer; display:flex; gap:8px; align-items:center; }
+  .anim.on { border-color:var(--accent); background:var(--panel2); }
+  .anim .num { width:20px; height:20px; border-radius:5px; background:var(--panel2); display:flex; align-items:center; justify-content:center; font-size:11px; flex:none; }
+  .anim .info { flex:1; min-width:0; }
+  .anim .info div { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .anim .info small { color:var(--muted); }
+  .anim button { padding:0 6px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; }
+  .hint { color:var(--muted); }
+  #show { position:fixed; inset:0; background:#000; z-index:100; display:none; cursor:pointer; }
+  #show.open { display:block; }
+  #showClose { position:fixed; top:10px; right:10px; z-index:101; display:none; opacity:.35; }
+  #showClose:hover { opacity:1; }
+  #show.open ~ #showClose { display:block; }
+  @media (max-width:900px) { #app { grid-template-columns:120px 1fr 240px; } .thumb .frame { width:80px; height:45px; } .thumb .stage { transform:scale(.0625); } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <input id="deckName" aria-label="Название презентации">
+    <button id="bUndo" title="Отменить (Ctrl+Z)">↶</button>
+    <button id="bRedo" title="Повторить (Ctrl+Shift+Z)">↷</button>
+    <span class="sep"></span>
+    <button data-add="text">🅣 Текст</button>
+    <button data-add="rect">▭ Прямоугольник</button>
+    <button data-add="ellipse">◯ Круг</button>
+    <select id="addShape" style="width:auto" aria-label="Другие фигуры">
+      <option value="">Фигуры…</option>
+      <option value="triangle">△ Треугольник</option>
+      <option value="star">☆ Звезда</option>
+      <option value="arrow">➜ Стрелка</option>
+      <option value="heart">♡ Сердце</option>
+      <option value="line">／ Линия</option>
+    </select>
+    <button id="bImage">🖼 Картинка</button>
+    <button id="bEmoji">😀 Эмодзи</button>
+    <span class="spacer"></span>
+    <button id="bNew" title="Новая презентация">Новая</button>
+    <button id="bOpen">Открыть</button>
+    <button id="bSave" title="Сохранить файл проекта (.json)">Сохранить</button>
+    <button id="bExport" title="Один HTML-файл, который показывает презентацию">Экспорт HTML</button>
+    <button id="bPreview">▷ Слайд</button>
+    <button id="bShow" class="primary" title="F5">▶ Показ</button>
+  </header>
+  <nav id="slides"></nav>
+  <main id="main">
+    <div id="canvasWrap"><div id="canvas"></div><div id="overlay"></div></div>
+    <div id="status"></div>
+  </main>
+  <aside>
+    <div class="tabs">
+      <button data-tab="design">Свойства</button>
+      <button data-tab="anim">Анимации</button>
+      <button data-tab="slide">Слайд</button>
+    </div>
+    <div id="props"></div>
+  </aside>
+</div>
+<div id="show"></div>
+<button id="showClose">✕ Esc</button>
+<input type="file" id="fImage" accept="image/*" hidden>
+<input type="file" id="fOpen" accept=".json,application/json" hidden>
+
+<script>
+'use strict';
+
+/* ============================================================
+   Движок показа. Функция самодостаточна: её исходный код
+   целиком вставляется в экспортированный HTML-файл.
+   ============================================================ */
+function createRuntime() {
+  const W = 1280, H = 720;
+  const SVG = 'http://www.w3.org/2000/svg';
+
+  const SHAPES = {
+    triangle: 'M50 0 L100 100 L0 100 Z',
+    star: 'M50 0 L61 35 L98 35 L68 57 L79 91 L50 70 L21 91 L32 57 L2 35 L39 35 Z',
+    arrow: 'M0 30 L60 30 L60 5 L100 50 L60 95 L60 70 L0 70 Z',
+    heart: 'M50 95 C20 70 0 52 0 29 C0 12 13 2 27 2 C38 2 46 9 50 18 C54 9 62 2 73 2 C87 2 100 12 100 29 C100 52 80 70 50 95 Z'
+  };
+
+  function shapeSvg(el) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${el.w} ${el.h}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const sw = el.strokeWidth || 0;
+    const add = (tag, attrs) => {
+      const n = document.createElementNS(SVG, tag);
+      for (const k in attrs) n.setAttribute(k, attrs[k]);
+      svg.appendChild(n);
+      return n;
+    };
+    const paint = { fill: el.fill, stroke: sw ? el.stroke : 'none', 'stroke-width': sw, 'stroke-linejoin': 'round' };
+    if (el.type === 'rect') {
+      add('rect', { x: sw / 2, y: sw / 2, width: Math.max(1, el.w - sw), height: Math.max(1, el.h - sw), rx: el.radius || 0, ...paint });
+    } else if (el.type === 'ellipse') {
+      add('ellipse', { cx: el.w / 2, cy: el.h / 2, rx: Math.max(1, (el.w - sw) / 2), ry: Math.max(1, (el.h - sw) / 2), ...paint });
+    } else if (el.type === 'line') {
+      add('line', { x1: 0, y1: el.h / 2, x2: el.w, y2: el.h / 2, stroke: el.fill, 'stroke-width': sw || 6, 'stroke-linecap': 'round' });
+    } else {
+      // Масштабируем сам контур, чтобы толщина обводки не искажалась
+      let i = 0;
+      const d = SHAPES[el.type].replace(/-?\d+(\.\d+)?/g, v => (v * (i++ % 2 ? el.h : el.w) / 100).toFixed(1));
+      add('path', { d, ...paint });
+    }
+    return svg;
+  }
+
+  function renderElement(el, assets, splitText) {
+    const root = document.createElement('div');
+    root.className = 'el';
+    root.dataset.id = el.id;
+    Object.assign(root.style, { left: el.x + 'px', top: el.y + 'px', width: el.w + 'px', height: el.h + 'px' });
+    const fx = document.createElement('div'); fx.className = 'fx';
+    const emph = document.createElement('div'); emph.className = 'emph';
+    const content = document.createElement('div'); content.className = 'content';
+    if (el.type === 'text') {
+      const t = document.createElement('div');
+      t.className = 'txt';
+      Object.assign(t.style, {
+        fontSize: el.size + 'px', color: el.color, textAlign: el.align, fontFamily: el.font,
+        fontWeight: el.bold ? '700' : '400', fontStyle: el.italic ? 'italic' : 'normal', lineHeight: '1.2'
+      });
+      if (splitText) {
+        for (const ch of Array.from(el.text)) {
+          const s = document.createElement('span');
+          s.textContent = ch;
+          t.appendChild(s);
+        }
+      } else t.textContent = el.text;
+      content.style.alignItems = 'center';
+      content.style.background = el.bg || 'transparent';
+      content.style.borderRadius = (el.radius || 0) + 'px';
+      content.appendChild(t);
+    } else if (el.type === 'image') {
+      const img = document.createElement('img');
+      img.src = assets[el.asset] || '';
+      img.alt = '';
+      img.draggable = false;
+      img.style.borderRadius = (el.radius || 0) + 'px';
+      content.appendChild(img);
+    } else {
+      content.appendChild(shapeSvg(el));
+    }
+    emph.appendChild(content);
+    fx.appendChild(emph);
+    root.appendChild(fx);
+    const st = baseState(el);
+    applyState(root, st);
+    return root;
+  }
+
+  const baseState = el => ({ tx: 0, ty: 0, rot: el.rot || 0, scale: 1, opacity: el.opacity ?? 1 });
+  // translate / rotate / scale — отдельные CSS-свойства, поэтому их анимации идут параллельно и не перебивают друг друга
+  const stateStyle = s => ({ translate: `${s.tx}px ${s.ty}px`, rotate: `${s.rot}deg`, scale: `${s.scale}`, opacity: s.opacity });
+  const MOTION_PROP = { move: 'translate', rotate: 'rotate', scale: 'scale', opacity: 'opacity' };
+  const applyState = (node, s) => Object.assign(node.style, stateStyle(s));
+
+  function renderSlide(slide, assets) {
+    const stage = document.createElement('div');
+    stage.className = 'stage';
+    stage.style.background = slide.bg2 ? `linear-gradient(135deg, ${slide.bg}, ${slide.bg2})` : slide.bg;
+    const typed = new Set(slide.anims.filter(a => a.effect === 'typewriter').map(a => a.elId));
+    for (const el of slide.elements) stage.appendChild(renderElement(el, assets, typed.has(el.id)));
+    return stage;
+  }
+
+  // Кадры появления; исчезновение — те же кадры в обратном порядке
+  function entranceFrames(effect, el) {
+    const shown = { opacity: 1, transform: 'none' };
+    const from = t => [{ opacity: 0, transform: t }, shown];
+    switch (effect) {
+      case 'fade': return [{ opacity: 0 }, { opacity: 1 }];
+      case 'flyLeft': return from(`translateX(${-(el.x + el.w + 100)}px)`);
+      case 'flyRight': return from(`translateX(${W - el.x + 100}px)`);
+      case 'flyTop': return from(`translateY(${-(el.y + el.h + 100)}px)`);
+      case 'flyBottom': return from(`translateY(${H - el.y + 100}px)`);
+      case 'zoom': return from('scale(0.1)');
+      case 'pop': return [{ opacity: 0, transform: 'scale(0.3)' }, { opacity: 1, transform: 'scale(1.15)', offset: .6 }, { transform: 'scale(0.93)', offset: .8 }, shown];
+      case 'spin': return from('rotate(-360deg) scale(0.2)');
+      case 'flip': return from('perspective(900px) rotateY(90deg)');
+      case 'blur': return [{ opacity: 0, filter: 'blur(30px)' }, { opacity: 1, filter: 'blur(0px)' }];
+      case 'wipe': return [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0% 0 0)' }];
+      default: return [{ opacity: 0 }, { opacity: 1 }];
+    }
+  }
+
+  const tf = (...list) => list.map(t => ({ transform: t }));
+  const EMPHASIS = {
+    pulse: tf('scale(1)', 'scale(1.18)', 'scale(1)'),
+    heartbeat: tf('scale(1)', 'scale(1.2)', 'scale(1)', 'scale(1.2)', 'scale(1)', 'scale(1)'),
+    shake: tf('translateX(0)', 'translateX(-18px)', 'translateX(16px)', 'translateX(-12px)', 'translateX(8px)', 'translateX(0)'),
+    bounce: tf('translateY(0)', 'translateY(-50px)', 'translateY(0)', 'translateY(-20px)', 'translateY(0)'),
+    swing: tf('rotate(0deg)', 'rotate(15deg)', 'rotate(-12deg)', 'rotate(7deg)', 'rotate(-4deg)', 'rotate(0deg)'),
+    spin: tf('rotate(0deg)', 'rotate(360deg)'),
+    float: tf('translateY(0)', 'translateY(-16px)', 'translateY(0)'),
+    jelly: tf('scale(1,1)', 'scale(1.25,.75)', 'scale(.8,1.2)', 'scale(1.1,.9)', 'scale(1,1)'),
+    flash: [{ opacity: 1 }, { opacity: 0 }, { opacity: 1 }, { opacity: 0 }, { opacity: 1 }],
+    rainbow: [{ filter: 'hue-rotate(0deg)' }, { filter: 'hue-rotate(360deg)' }]
+  };
+
+
+  // Разбиваем анимации на шаги: каждый шаг (кроме нулевого, автоматического) ждёт клика
+  function buildSteps(anims) {
+    const steps = [[]];
+    for (const a of anims) {
+      if (a.trigger === 'click') steps.push([]);
+      steps[steps.length - 1].push(a);
+    }
+    return steps;
+  }
+
+  class SlidePlayer {
+    constructor(slide, assets) {
+      this.slide = slide;
+      this.stage = renderSlide(slide, assets);
+      this.steps = buildSteps(slide.anims);
+      this.done = 0; // сколько шагов уже запущено
+      this.running = [];
+      this.items = new Map();
+      for (const el of slide.elements) {
+        const node = [...this.stage.children].find(n => n.dataset.id === el.id);
+        const item = { el, node, fx: node.firstChild, emph: node.firstChild.firstChild, state: baseState(el), loops: [] };
+        const first = slide.anims.find(a => a.elId === el.id && (a.kind === 'in' || a.kind === 'out'));
+        if (first && first.kind === 'in') item.fx.style.visibility = 'hidden';
+        this.items.set(el.id, item);
+      }
+    }
+    get hasNext() { return this.done < this.steps.length; }
+
+    start() { this.next(); }
+
+    // Мгновенно доводит уже запущенные (не бесконечные) анимации до конца
+    finish() {
+      for (const r of this.running) { r.commit(); r.anims.forEach(x => x.cancel()); }
+      this.running = [];
+    }
+
+    next(instant) {
+      if (!this.hasNext) return false;
+      this.finish();
+      const step = this.steps[this.done++];
+      let prevStart = 0, end = 0;
+      const usedFx = new Set();
+      for (const a of step) {
+        const base = a.trigger === 'after' ? end : a.trigger === 'with' ? prevStart : 0;
+        const delay = base + (+a.delay || 0) * 1000;
+        const duration = Math.max(1, (+a.duration || 0) * 1000);
+        prevStart = delay;
+        const loop = a.kind === 'emph' && a.loop;
+        end = Math.max(end, delay + (loop ? duration : duration * (a.kind === 'emph' ? (+a.repeat || 1) : 1)));
+        const item = this.items.get(a.elId);
+        if (item) this.play(a, item, instant ? 0 : delay, instant ? 1 : duration, usedFx, instant);
+      }
+      if (instant) this.finish();
+      return true;
+    }
+
+    play(a, item, delay, duration, usedFx, instant) {
+      const { el, fx, emph, node } = item;
+      const easing = a.easing || 'ease-out';
+      if (a.kind === 'in' || a.kind === 'out') {
+        const isIn = a.kind === 'in';
+        const fill = isIn && !usedFx.has(el.id) ? 'both' : 'forwards';
+        usedFx.add(el.id);
+        const commit = () => { fx.style.visibility = isIn ? '' : 'hidden'; };
+        if (isIn) fx.style.visibility = '';
+        let anims;
+        const chars = a.effect === 'typewriter' ? [...fx.querySelectorAll('.txt > span')] : [];
+        if (chars.length) {
+          const per = duration / chars.length;
+          anims = chars.map((c, i) => c.animate([{ opacity: isIn ? 0 : 1 }, { opacity: isIn ? 1 : 0 }],
+            { duration: 1, delay: delay + per * (isIn ? i : chars.length - 1 - i), fill }));
+        } else {
+          let frames = entranceFrames(a.effect, el);
+          if (!isIn) frames = frames.slice().reverse().map(f => { const { offset, ...rest } = f; return rest; });
+          anims = [fx.animate(frames, { duration, delay, easing, fill })];
+        }
+        this.track(anims, commit);
+      } else if (a.kind === 'emph') {
+        const opts = { duration: Math.max(1, (+a.duration || 1) * 1000), delay, easing: a.effect === 'spin' || a.effect === 'rainbow' ? 'linear' : 'ease-in-out', iterations: a.loop ? Infinity : (+a.repeat || 1) };
+        if (instant && !a.loop) return;
+        const anim = emph.animate(EMPHASIS[a.effect] || EMPHASIS.pulse, opts);
+        if (a.loop) item.loops.push(anim); else this.track([anim], () => {});
+      } else if (MOTION_PROP[a.effect]) {
+        const from = { ...item.state };
+        const to = { ...from };
+        if (a.effect === 'move') { to.tx += +a.dx || 0; to.ty += +a.dy || 0; }
+        if (a.effect === 'rotate') to.rot += +a.angle || 0;
+        if (a.effect === 'scale') to.scale *= +a.factor || 1;
+        if (a.effect === 'opacity') to.opacity = +a.to;
+        item.state = to;
+        const prop = MOTION_PROP[a.effect];
+        const anim = node.animate([{ [prop]: stateStyle(from)[prop] }, { [prop]: stateStyle(to)[prop] }], { duration, delay, easing, fill: 'forwards' });
+        this.track([anim], () => applyState(node, to));
+      }
+    }
+
+    track(anims, commit) { this.running.push({ anims, commit }); }
+
+    destroy() {
+      this.finish();
+      for (const item of this.items.values()) item.loops.forEach(x => x.cancel());
+    }
+  }
+
+  const TRANSITIONS = {
+    none: null,
+    fade: [[{ opacity: 0 }, { opacity: 1 }], null],
+    push: [[{ transform: 'translateX(100%)' }, { transform: 'none' }], [{ transform: 'none' }, { transform: 'translateX(-100%)' }]],
+    up: [[{ transform: 'translateY(100%)' }, { transform: 'none' }], [{ transform: 'none' }, { transform: 'translateY(-100%)' }]],
+    zoom: [[{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'none' }], [{ opacity: 1 }, { opacity: 0 }]],
+    flip: [[{ opacity: 0, transform: 'perspective(1600px) rotateY(-90deg)' }, { opacity: 0, transform: 'perspective(1600px) rotateY(-90deg)', offset: .5 }, { opacity: 1, transform: 'none' }],
+      [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'perspective(1600px) rotateY(90deg)', offset: .5 }, { opacity: 0 }]],
+    circle: [[{ clipPath: 'circle(0% at 50% 50%)' }, { clipPath: 'circle(75% at 50% 50%)' }], null]
+  };
+
+  // Полноэкранный показ всей презентации внутри host
+  function createShow(deck, host, startIndex = 0) {
+    const view = document.createElement('div');
+    Object.assign(view.style, { position: 'absolute', width: W + 'px', height: H + 'px', overflow: 'hidden', transformOrigin: '0 0' });
+    host.textContent = '';
+    host.appendChild(view);
+    let index = 0, player = null, timer = 0;
+
+    const fit = () => {
+      const k = Math.min(host.clientWidth / W, host.clientHeight / H);
+      view.style.transform = `scale(${k})`;
+      view.style.left = (host.clientWidth - W * k) / 2 + 'px';
+      view.style.top = (host.clientHeight - H * k) / 2 + 'px';
+    };
+
+    function open(i, { transition = true, completed = false } = {}) {
+      clearTimeout(timer);
+      const old = player;
+      index = i;
+      const slide = deck.slides[i];
+      player = new SlidePlayer(slide, deck.assets);
+      Object.assign(player.stage.style, { position: 'absolute', left: 0, top: 0 });
+      const tr = transition && old ? TRANSITIONS[slide.transition] : null;
+      while (view.children.length > (old ? 1 : 0)) view.firstChild.remove();
+      view.appendChild(player.stage);
+      const current = player;
+      const begin = () => {
+        if (old) { old.destroy(); old.stage.remove(); }
+        if (current !== player) return;
+        if (completed) while (current.hasNext) current.next(true);
+        else current.start();
+      };
+      if (tr) {
+        const opts = { duration: 700, easing: 'ease-in-out', fill: 'both' };
+        const a = current.stage.animate(tr[0], opts);
+        if (tr[1]) old.stage.animate(tr[1], opts);
+        timer = setTimeout(() => { a.cancel(); begin(); }, 700);
+      } else begin();
+    }
+
+    const api = {
+      next() {
+        if (player.done === 0) return; // ещё идёт переход
+        if (player.hasNext) player.next();
+        else if (index < deck.slides.length - 1) open(index + 1);
+      },
+      prev() {
+        if (player.done > 1) {
+          const target = player.done - 1;
+          open(index, { transition: false, completed: false });
+          while (player.done < target) player.next(true);
+        } else if (index > 0) open(index - 1, { transition: false, completed: true });
+      },
+      goto(i) { open(Math.max(0, Math.min(deck.slides.length - 1, i)), { transition: false }); },
+      destroy() {
+        clearTimeout(timer);
+        removeEventListener('resize', fit);
+        removeEventListener('keydown', onKey, true);
+        host.removeEventListener('click', onClick);
+        if (player) player.destroy();
+        host.textContent = '';
+      }
+    };
+
+    function onKey(e) {
+      if (['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown'].includes(e.key)) api.next();
+      else if (['ArrowLeft', 'ArrowUp', 'Backspace', 'PageUp'].includes(e.key)) api.prev();
+      else if (e.key === 'Home') api.goto(0);
+      else if (e.key === 'End') api.goto(deck.slides.length - 1);
+      else return;
+      e.preventDefault();
+    }
+    const onClick = e => (e.clientX < host.clientWidth * .15 ? api.prev() : api.next());
+
+    addEventListener('resize', fit);
+    addEventListener('keydown', onKey, true);
+    host.addEventListener('click', onClick);
+    fit();
+    open(startIndex, { transition: false });
+    api.refit = fit;
+    return api;
+  }
+
+  return { W, H, renderSlide, SlidePlayer, createShow, buildSteps };
+}
+
+/* ============================================================
+   Редактор
+   ============================================================ */
+const R = createRuntime();
+const $ = s => document.querySelector(s);
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+const FONTS = [
+  ['system-ui, sans-serif', 'Обычный'], ['Georgia, serif', 'С засечками'], ['"Courier New", monospace', 'Моноширинный'],
+  ['Impact, "Arial Narrow", sans-serif', 'Плакатный'], ['"Comic Sans MS", "Comic Neue", cursive', 'Рукописный']
+];
+const IN_OUT = [['fade', 'Растворение'], ['flyLeft', 'Влёт слева'], ['flyRight', 'Влёт справа'], ['flyTop', 'Влёт сверху'], ['flyBottom', 'Влёт снизу'],
+  ['zoom', 'Масштаб'], ['pop', 'Выпрыгивание'], ['spin', 'Вращение'], ['flip', 'Переворот'], ['blur', 'Из размытия'], ['wipe', 'Шторка'], ['typewriter', 'Печатная машинка']];
+const EFFECTS = {
+  in: IN_OUT,
+  out: IN_OUT.map(([k, n]) => [k, n.replace('Влёт', 'Вылет').replace('Из размытия', 'В размытие').replace('Выпрыгивание', 'Схлопывание')]),
+  emph: [['pulse', 'Пульс'], ['heartbeat', 'Сердцебиение'], ['shake', 'Тряска'], ['bounce', 'Прыжки'], ['swing', 'Качание'], ['spin', 'Кручение'],
+    ['float', 'Парение'], ['jelly', 'Желе'], ['flash', 'Мигание'], ['rainbow', 'Радуга']],
+  path: [['move', 'Перемещение'], ['rotate', 'Поворот'], ['scale', 'Изменение размера'], ['opacity', 'Прозрачность']]
+};
+const KINDS = { in: ['Появление', '#4cd97b'], emph: ['Выделение', '#ffb020'], path: ['Движение', '#6c8cff'], out: ['Исчезновение', '#ff6b6b'] };
+const TRIGGERS = [['click', 'По клику'], ['with', 'Вместе с предыдущей'], ['after', 'После предыдущей']];
+const TRANSITION_NAMES = [['none', 'Нет'], ['fade', 'Растворение'], ['push', 'Сдвиг влево'], ['up', 'Сдвиг вверх'], ['zoom', 'Приближение'], ['flip', 'Переворот'], ['circle', 'Круг']];
+const effectName = a => (EFFECTS[a.kind].find(e => e[0] === a.effect) || ['', a.effect])[1];
+
+/* ---------- модель ---------- */
+const newSlide = (bg = '#ffffff') => ({ id: uid(), bg, bg2: '', transition: 'fade', elements: [], anims: [] });
+
+function makeElement(type, extra = {}) {
+  const el = { id: uid(), type, x: 440, y: 260, w: 400, h: 200, rot: 0, opacity: 1 };
+  if (type === 'text') Object.assign(el, { text: 'Текст', size: 48, color: '#1c2030', align: 'center', font: FONTS[0][0], bold: false, italic: false, bg: '', radius: 0, h: 100, y: 310 });
+  else if (type === 'image') Object.assign(el, { asset: '', radius: 0 });
+  else Object.assign(el, { fill: '#6c8cff', stroke: '#1c2030', strokeWidth: 0, radius: type === 'rect' ? 16 : 0 });
+  if (['ellipse', 'triangle', 'star', 'heart'].includes(type)) Object.assign(el, { x: 540, w: 200 });
+  if (type === 'line') Object.assign(el, { h: 24, y: 348, strokeWidth: 8 });
+  return Object.assign(el, extra);
+}
+
+function makeAnim(elId, kind, effect, extra = {}) {
+  return Object.assign({ id: uid(), elId, kind, effect, trigger: 'click', duration: kind === 'emph' ? 1 : .8, delay: 0, easing: 'ease-out', repeat: 1, loop: false, dx: 300, dy: 0, angle: 360, factor: 1.5, to: .3 }, extra);
+}
+
+function demoDeck() {
+  const dark = (o) => Object.assign(newSlide('#1b1f3b'), o);
+  const s1 = dark({ bg2: '#4b2a7a' });
+  const title = makeElement('text', { x: 140, y: 220, w: 1000, h: 130, text: 'Моя презентация', size: 90, bold: true, color: '#ffffff' });
+  const sub = makeElement('text', { x: 240, y: 370, w: 800, h: 70, text: 'Нажмите «▶ Показ», чтобы увидеть анимации', size: 32, color: '#c7cbff' });
+  const star = makeElement('star', { x: 1040, y: 80, w: 140, h: 140, fill: '#ffd23f' });
+  s1.elements.push(title, sub, star);
+  s1.anims.push(
+    makeAnim(title.id, 'in', 'flyTop', { trigger: 'with' }),
+    makeAnim(sub.id, 'in', 'typewriter', { trigger: 'after', duration: 1.6 }),
+    makeAnim(star.id, 'in', 'pop', { trigger: 'after' }),
+    makeAnim(star.id, 'emph', 'spin', { trigger: 'after', duration: 4, loop: true })
+  );
+  const s2 = newSlide('#ffffff');
+  s2.transition = 'push';
+  const h = makeElement('text', { x: 80, y: 50, w: 1120, h: 100, text: 'Анимировать можно всё', size: 56, bold: true });
+  const ball = makeElement('ellipse', { x: 120, y: 300, w: 180, h: 180, fill: '#ff5d73' });
+  const box = makeElement('rect', { x: 550, y: 300, w: 180, h: 180, fill: '#2ec4b6' });
+  const heart = makeElement('heart', { x: 980, y: 300, w: 180, h: 180, fill: '#ff3d81' });
+  const note = makeElement('text', { x: 190, y: 580, w: 900, h: 70, text: 'Каждый клик запускает следующий шаг', size: 30, color: '#6b7085' });
+  s2.elements.push(h, ball, box, heart, note);
+  s2.anims.push(
+    makeAnim(ball.id, 'path', 'move', { dx: 860, dy: 0, duration: 1.4, easing: 'ease-in-out' }),
+    makeAnim(box.id, 'path', 'rotate', { trigger: 'click', duration: 1.2 }),
+    makeAnim(box.id, 'path', 'scale', { trigger: 'with', duration: 1.2 }),
+    makeAnim(heart.id, 'emph', 'heartbeat', { trigger: 'click', loop: true }),
+    makeAnim(note.id, 'out', 'blur', { trigger: 'click' })
+  );
+  return { name: 'Моя презентация', slides: [s1, s2], assets: {} };
+}
+
+// Проверка загруженных данных: берём только известные поля нужных типов
+function normalizeDeck(d) {
+  if (!d || !Array.isArray(d.slides) || !d.slides.length) throw new Error('В файле нет слайдов');
+  const num = (v, def) => (Number.isFinite(+v) ? +v : def);
+  const assets = {};
+  for (const [k, v] of Object.entries(d.assets || {})) if (typeof v === 'string' && v.startsWith('data:image/')) assets[k] = v;
+  const types = ['text', 'image', 'rect', 'ellipse', 'triangle', 'star', 'arrow', 'heart', 'line'];
+  const fill = (def, src) => {
+    const out = {};
+    for (const k in def) {
+      const v = src[k];
+      out[k] = typeof def[k] === 'number' ? num(v, def[k]) : typeof def[k] === 'boolean' ? !!v : typeof v === 'string' ? v : def[k];
+    }
+    return out;
+  };
+  const slides = d.slides.map(s => {
+    const elements = (s.elements || []).filter(e => types.includes(e.type)).map(e => fill(makeElement(e.type), e));
+    const ids = new Set(elements.map(e => e.id));
+    const anims = (s.anims || []).filter(a => ids.has(a.elId) && EFFECTS[a.kind]?.some(x => x[0] === a.effect))
+      .map(a => fill(makeAnim(a.elId, a.kind, a.effect), a));
+    return { ...fill(newSlide(), s), elements, anims };
+  });
+  return { name: String(d.name || 'Презентация'), slides, assets };
+}
+
+/* ---------- состояние ---------- */
+let deck = demoDeck();
+let cur = 0, selId = null, animId = null, tab = 'design', scale = 1, clipboard = null, editing = false;
+let undoStack = [], redoStack = [], lastSnap = '';
+const slide = () => deck.slides[cur];
+const selected = () => slide().elements.find(e => e.id === selId);
+const snapshot = () => JSON.stringify({ name: deck.name, slides: deck.slides, cur });
+
+/* ---------- хранение (IndexedDB: картинки не помещаются в localStorage) ---------- */
+const db = new Promise((res) => {
+  try {
+    const r = indexedDB.open('slidemaker', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => res(null);
+  } catch { res(null); }
+});
+const status = t => { $('#status').textContent = t; };
+let saveTimer = 0;
+async function persist() {
+  const d = await db;
+  if (!d) return status('Автосохранение недоступно — используйте «Сохранить»');
+  const tx = d.transaction('kv', 'readwrite');
+  tx.objectStore('kv').put(JSON.parse(JSON.stringify(deck)), 'deck');
+  tx.oncomplete = () => status('Сохранено в браузере');
+  tx.onerror = tx.onabort = () => status('Не удалось сохранить — используйте «Сохранить»');
+}
+async function restore() {
+  const d = await db;
+  if (!d) return;
+  await new Promise(res => {
+    const r = d.transaction('kv').objectStore('kv').get('deck');
+    r.onsuccess = () => { if (r.result) try { deck = normalizeDeck(r.result); } catch (e) { console.warn(e); } res(); };
+    r.onerror = res;
+  });
+}
+const scheduleSave = () => { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 400); };
+
+// Фиксирует изменение: история, перерисовка, автосохранение
+function commit(renderPanel = true) {
+  const snap = snapshot();
+  if (snap !== lastSnap) {
+    undoStack.push(lastSnap);
+    if (undoStack.length > 100) undoStack.shift();
+    redoStack = [];
+    lastSnap = snap;
+    scheduleSave();
+  }
+  render(renderPanel);
+}
+function travel(from, to) {
+  if (!from.length) return;
+  to.push(lastSnap);
+  lastSnap = from.pop();
+  const s = JSON.parse(lastSnap);
+  deck.name = s.name; deck.slides = s.slides;
+  cur = Math.min(s.cur, deck.slides.length - 1);
+  if (!selected()) selId = null;
+  scheduleSave();
+  render();
+}
+function resetHistory() { undoStack = []; redoStack = []; lastSnap = snapshot(); }
+
+/* ---------- отрисовка ---------- */
+function render(panel = true) {
+  renderCanvas();
+  renderThumbs();
+  if (panel) renderPanel();
+  if (document.activeElement !== $('#deckName')) $('#deckName').value = deck.name;
+  $('#bUndo').disabled = !undoStack.length;
+  $('#bRedo').disabled = !redoStack.length;
+}
+
+function renderCanvas() {
+  if (editing) return;
+  const stage = R.renderSlide({ ...slide(), anims: [] }, deck.assets);
+  $('#canvas').replaceChildren(stage);
+  fitCanvas();
+}
+
+function fitCanvas() {
+  const m = $('#main');
+  scale = Math.max(.1, Math.min((m.clientWidth - 48) / R.W, (m.clientHeight - 64) / R.H));
+  const wrap = $('#canvasWrap');
+  wrap.style.width = R.W * scale + 'px';
+  wrap.style.height = R.H * scale + 'px';
+  wrap.style.left = (m.clientWidth - R.W * scale) / 2 + 'px';
+  wrap.style.top = (m.clientHeight - R.H * scale) / 2 + 'px';
+  $('#canvas').style.transform = `scale(${scale})`;
+  renderOverlay();
+}
+
+function renderOverlay(guides = []) {
+  const o = $('#overlay');
+  o.textContent = '';
+  const div = (cls, style, parent = o) => {
+    const d = document.createElement('div');
+    d.className = cls;
+    Object.assign(d.style, style);
+    parent.appendChild(d);
+    return d;
+  };
+  const px = v => v * scale + 'px';
+  for (const g of guides) div('guide', g.x !== undefined ? { left: px(g.x), top: 0, width: '1px', height: '100%' } : { top: px(g.y), left: 0, height: '1px', width: '100%' });
+  const el = selected();
+  if (!el || editing) return;
+  const box = div('box', { left: px(el.x), top: px(el.y), width: px(el.w), height: px(el.h), transform: `rotate(${el.rot}deg)` });
+  const marks = [['nw', 0, 0], ['n', .5, 0], ['ne', 1, 0], ['e', 1, .5], ['se', 1, 1], ['s', .5, 1], ['sw', 0, 1], ['w', 0, .5]];
+  for (const [dir, fx, fy] of marks) {
+    const h = div('handle', { left: `calc(${fx * 100}% - 6px)`, top: `calc(${fy * 100}% - 6px)`, cursor: dir + '-resize' }, box);
+    h.dataset.dir = dir;
+  }
+  div('handle rot', { left: 'calc(50% - 6px)', top: '-34px' }, box).dataset.dir = 'rot';
+
+  const a = slide().anims.find(x => x.id === animId);
+  if (tab === 'anim' && a && a.elId === el.id && a.effect === 'move') {
+    // Учитываем более ранние перемещения того же объекта
+    let ox = 0, oy = 0;
+    for (const p of slide().anims) {
+      if (p === a) break;
+      if (p.elId === el.id && p.effect === 'move') { ox += p.dx; oy += p.dy; }
+    }
+    const g = div('ghost', { left: px(el.x + ox + a.dx), top: px(el.y + oy + a.dy), width: px(el.w), height: px(el.h), transform: `rotate(${el.rot}deg)` });
+    g.textContent = 'сюда';
+    g.dataset.ghost = '1';
+  }
+}
+
+function renderThumbs() {
+  const nav = $('#slides');
+  const top = nav.scrollTop;
+  nav.textContent = '';
+  deck.slides.forEach((s, i) => {
+    const t = document.createElement('div');
+    t.className = 'thumb' + (i === cur ? ' on' : '');
+    t.draggable = true;
+    const n = document.createElement('span'); n.textContent = i + 1;
+    const f = document.createElement('div'); f.className = 'frame';
+    f.appendChild(R.renderSlide({ ...s, anims: [] }, deck.assets));
+    t.append(n, f);
+    t.onclick = () => { cur = i; selId = animId = null; render(); };
+    t.ondragstart = e => e.dataTransfer.setData('text/slide', i);
+    t.ondragover = e => e.preventDefault();
+    t.ondrop = e => {
+      e.preventDefault();
+      const from = e.dataTransfer.getData('text/slide');
+      if (from === '') return;
+      deck.slides.splice(i, 0, ...deck.slides.splice(+from, 1));
+      cur = i; selId = null; commit();
+    };
+    nav.appendChild(t);
+  });
+  const b = document.createElement('div');
+  b.className = 'slidebtns';
+  const btn = (label, title, fn, disabled) => {
+    const x = document.createElement('button');
+    x.textContent = label; x.title = title; x.onclick = fn; x.disabled = !!disabled;
+    b.appendChild(x);
+  };
+  btn('＋', 'Новый слайд', () => { const s = newSlide(slide().bg); s.bg2 = slide().bg2; deck.slides.splice(++cur, 0, s); selId = null; commit(); });
+  btn('⧉', 'Дублировать слайд', () => {
+    const copy = structuredClone(slide());
+    copy.id = uid();
+    const map = new Map();
+    copy.elements.forEach(e => { const id = uid(); map.set(e.id, id); e.id = id; });
+    copy.anims.forEach(a => { a.id = uid(); a.elId = map.get(a.elId); });
+    deck.slides.splice(++cur, 0, copy); selId = null; commit();
+  });
+  btn('↑', 'Переместить выше', () => { deck.slides.splice(cur - 1, 0, ...deck.slides.splice(cur, 1)); cur--; commit(); }, cur === 0);
+  btn('✕', 'Удалить слайд', () => { deck.slides.splice(cur, 1); cur = Math.max(0, cur - 1); selId = null; commit(); }, deck.slides.length === 1);
+  nav.appendChild(b);
+  nav.scrollTop = top;
+}
+
+/* ---------- панель справа ---------- */
+function h(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) if (k in n) n[k] = v; else n.setAttribute(k, v);
+  n.append(...kids.filter(Boolean));
+  return n;
+}
+const title = t => h('h4', { textContent: t });
+const row = (label, control) => h('div', { className: 'row' }, h('label', { textContent: label }), control);
+const button = (text, onclick, cls = '') => h('button', { textContent: text, onclick, className: cls });
+const buttons = (...b) => h('div', { className: 'btns' }, ...b);
+
+// Поле, привязанное к свойству объекта. input — живой предпросмотр, change — запись в историю
+function field(obj, key, type, opts = {}) {
+  let input;
+  if (type === 'select') {
+    input = h('select', {}, ...opts.options.map(([v, t]) => h('option', { value: v, textContent: t })));
+    input.value = obj[key];
+  } else if (type === 'textarea') {
+    input = h('textarea', { rows: 3, value: obj[key] });
+  } else if (type === 'checkbox') {
+    input = h('input', { type, checked: !!obj[key] });
+  } else {
+    input = h('input', { type, ...opts, value: type === 'number' ? Math.round(obj[key] * 100) / 100 : obj[key] });
+  }
+  const read = () => {
+    if (type === 'checkbox') obj[key] = input.checked;
+    else if (type === 'number' || type === 'range') {
+      if (input.value === '' || !Number.isFinite(+input.value)) return;
+      let v = +input.value;
+      if (opts.min !== undefined) v = Math.max(+opts.min, v);
+      if (opts.max !== undefined) v = Math.min(+opts.max, v);
+      obj[key] = v;
+    } else obj[key] = input.value;
+  };
+  input.oninput = () => { read(); renderCanvas(); };
+  input.onchange = () => { read(); commit(type === 'checkbox' || type === 'select'); };
+  return input;
+}
+const color = (obj, key, fallback) => field(obj[key] ? obj : { [key]: fallback }, key, 'color');
+// Цвет, который можно выключить
+function optionalColor(obj, key, fallback) {
+  const on = h('input', { type: 'checkbox', checked: !!obj[key] });
+  const c = h('input', { type: 'color', value: obj[key] || fallback, disabled: !obj[key] });
+  on.onchange = () => { obj[key] = on.checked ? c.value : ''; commit(); };
+  c.oninput = () => { obj[key] = c.value; renderCanvas(); };
+  c.onchange = () => commit(false);
+  const wrap = h('div', {}, on, c);
+  wrap.style.cssText = 'display:flex;gap:6px';
+  return wrap;
+}
+
+function renderPanel() {
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const p = $('#props');
+  const top = p.scrollTop;
+  p.textContent = '';
+  ({ design: panelDesign, anim: panelAnim, slide: panelSlide })[tab](p);
+  p.scrollTop = top;
+}
+
+function panelDesign(p) {
+  const el = selected();
+  if (!el) {
+    p.append(h('p', { className: 'hint', textContent: 'Выберите объект на слайде или добавьте новый с панели сверху. Двойной клик по тексту — редактирование. Картинку можно вставить из буфера (Ctrl+V).' }));
+    return;
+  }
+  if (el.type === 'text') {
+    p.append(title('Текст'),
+      field(el, 'text', 'textarea'),
+      row('Шрифт', field(el, 'font', 'select', { options: FONTS })),
+      row('Размер', field(el, 'size', 'number', { min: 8, max: 400 })),
+      row('Цвет', field(el, 'color', 'color')),
+      row('Фон', optionalColor(el, 'bg', '#ffd23f')),
+      row('Скругление', field(el, 'radius', 'number', { min: 0 })),
+      buttons(
+        button('Ж', () => { el.bold = !el.bold; commit(); }, el.bold ? 'on' : ''),
+        button('К', () => { el.italic = !el.italic; commit(); }, el.italic ? 'on' : ''),
+        ...[['left', '⇤'], ['center', '↔'], ['right', '⇥']].map(([v, t]) => button(t, () => { el.align = v; commit(); }, el.align === v ? 'on' : ''))));
+  } else if (el.type === 'image') {
+    p.append(title('Картинка'), row('Скругление', field(el, 'radius', 'number', { min: 0 })));
+  } else {
+    p.append(title('Фигура'), row('Цвет', field(el, 'fill', 'color')));
+    if (el.type !== 'line') p.append(row('Обводка', color(el, 'stroke', '#000000')));
+    p.append(row('Толщина', field(el, 'strokeWidth', 'number', { min: 0, max: 100 })));
+    if (el.type === 'rect') p.append(row('Скругление', field(el, 'radius', 'number', { min: 0 })));
+  }
+  p.append(title('Положение'),
+    row('X', field(el, 'x', 'number')), row('Y', field(el, 'y', 'number')),
+    row('Ширина', field(el, 'w', 'number', { min: 10 })), row('Высота', field(el, 'h', 'number', { min: 10 })),
+    row('Поворот °', field(el, 'rot', 'number')),
+    row('Видимость', field(el, 'opacity', 'range', { min: 0, max: 1, step: .05 })),
+    title('Порядок и действия'),
+    buttons(button('На передний', () => reorder(true)), button('На задний', () => reorder(false))),
+    buttons(button('По центру ↔', () => { el.x = (R.W - el.w) / 2; commit(); }), button('По центру ↕', () => { el.y = (R.H - el.h) / 2; commit(); })),
+    buttons(button('Дублировать', duplicateSelected), button('Удалить', deleteSelected, 'danger')));
+}
+
+function elementLabel(el) {
+  const names = { text: 'Текст', image: 'Картинка', rect: 'Прямоугольник', ellipse: 'Круг', triangle: 'Треугольник', star: 'Звезда', arrow: 'Стрелка', heart: 'Сердце', line: 'Линия' };
+  return el.type === 'text' ? `«${el.text.slice(0, 22)}»` : names[el.type];
+}
+
+function panelAnim(p) {
+  const s = slide(), el = selected();
+  p.append(title('Добавить к объекту'));
+  if (!el) p.append(h('p', { className: 'hint', textContent: 'Сначала выберите объект на слайде.' }));
+  else {
+    for (const [kind, [name, c]] of Object.entries(KINDS)) {
+      const options = EFFECTS[kind].filter(e => e[0] !== 'typewriter' || el.type === 'text');
+      const sel = h('select', {}, h('option', { value: '', textContent: '＋ выбрать…' }), ...options.map(([v, t]) => h('option', { value: v, textContent: t })));
+      sel.onchange = () => {
+        const a = makeAnim(el.id, kind, sel.value);
+        s.anims.push(a);
+        animId = a.id;
+        commit();
+        if (a.effect !== 'move') preview();
+      };
+      const label = h('label', {}, h('span', { className: 'dot' }), name);
+      label.firstChild.style.background = c;
+      p.append(h('div', { className: 'row' }, label, sel));
+    }
+  }
+
+  p.append(title('Порядок на слайде'));
+  if (!s.anims.length) p.append(h('p', { className: 'hint', textContent: 'Пока нет анимаций.' }));
+  let clicks = 0;
+  s.anims.forEach((a, i) => {
+    if (a.trigger === 'click') clicks++;
+    const target = s.elements.find(e => e.id === a.elId);
+    const dot = h('span', { className: 'dot' });
+    dot.style.background = KINDS[a.kind][1];
+    const move = d => ev => { ev.stopPropagation(); s.anims.splice(i + d, 0, ...s.anims.splice(i, 1)); commit(); };
+    const up = button('↑', move(-1)); up.disabled = i === 0;
+    const down = button('↓', move(1)); down.disabled = i === s.anims.length - 1;
+    const del = button('✕', ev => { ev.stopPropagation(); s.anims.splice(i, 1); commit(); }, 'danger');
+    p.append(h('div', { className: 'anim' + (a.id === animId ? ' on' : ''), onclick: () => { animId = a.id; selId = a.elId; renderOverlay(); renderPanel(); } },
+      h('span', { className: 'num', textContent: clicks, title: clicks ? `Клик №${clicks}` : 'Автоматически' }),
+      h('div', { className: 'info' }, h('div', {}, dot, effectName(a)), h('div', {}, h('small', { textContent: elementLabel(target) }))),
+      up, down, del));
+  });
+
+  const a = s.anims.find(x => x.id === animId);
+  if (a) {
+    p.append(title('Настройки анимации'),
+      row('Эффект', field(a, 'effect', 'select', { options: EFFECTS[a.kind] })),
+      row('Запуск', field(a, 'trigger', 'select', { options: TRIGGERS })),
+      row('Длит., сек', field(a, 'duration', 'number', { min: .1, step: .1 })),
+      row('Задержка, сек', field(a, 'delay', 'number', { min: 0, step: .1 })));
+    if (a.kind === 'emph') p.append(row('Повторов', field(a, 'repeat', 'number', { min: 1, step: 1 })), row('Бесконечно', field(a, 'loop', 'checkbox')));
+    else p.append(row('Плавность', field(a, 'easing', 'select', { options: [['ease-out', 'Замедление'], ['ease-in', 'Разгон'], ['ease-in-out', 'Плавно'], ['linear', 'Равномерно'], ['cubic-bezier(.34,1.56,.64,1)', 'Пружина']] })));
+    if (a.effect === 'move') p.append(row('Сдвиг X', field(a, 'dx', 'number')), row('Сдвиг Y', field(a, 'dy', 'number')), h('p', { className: 'hint', textContent: 'Перетащите оранжевую рамку на слайде в конечную точку.' }));
+    if (a.effect === 'rotate') p.append(row('Угол °', field(a, 'angle', 'number')));
+    if (a.effect === 'scale') p.append(row('Во сколько раз', field(a, 'factor', 'number', { min: .05, step: .1 })));
+    if (a.effect === 'opacity') p.append(row('Видимость 0–1', field(a, 'to', 'number', { min: 0, max: 1, step: .1 })));
+  }
+  if (s.anims.length) p.append(buttons(button('▷ Проиграть слайд', preview, 'primary')));
+}
+
+function panelSlide(p) {
+  const s = slide();
+  p.append(title('Фон'),
+    row('Цвет', field(s, 'bg', 'color')),
+    row('Градиент', optionalColor(s, 'bg2', '#6c8cff')),
+    buttons(button('Фон на все слайды', () => { deck.slides.forEach(x => { x.bg = s.bg; x.bg2 = s.bg2; }); commit(); })),
+    title('Переход к этому слайду'),
+    row('Эффект', field(s, 'transition', 'select', { options: TRANSITION_NAMES })),
+    buttons(button('Переход на все слайды', () => { deck.slides.forEach(x => { x.transition = s.transition; }); commit(); })),
+    title('Управление показом'),
+    h('p', { className: 'hint', textContent: 'Дальше: клик, →, пробел. Назад: ←. Выход: Esc.' }));
+}
+
+/* ---------- действия с объектами ---------- */
+function addElement(el) {
+  slide().elements.push(el);
+  selId = el.id;
+  animId = null;
+  if (tab === 'slide') tab = 'design';
+  commit();
+}
+function deleteSelected() {
+  if (!selected()) return;
+  slide().elements = slide().elements.filter(e => e.id !== selId);
+  slide().anims = slide().anims.filter(a => a.elId !== selId);
+  selId = animId = null;
+  commit();
+}
+function cloneInto(source) {
+  const copy = { ...structuredClone(source.el), id: uid() };
+  copy.x += 24; copy.y += 24;
+  slide().anims.push(...source.anims.map(a => ({ ...a, id: uid(), elId: copy.id })));
+  source.el.x += 24; source.el.y += 24; // следующая вставка сместится дальше
+  addElement(copy);
+}
+const copySource = () => ({ el: structuredClone(selected()), anims: structuredClone(slide().anims.filter(a => a.elId === selId)) });
+const duplicateSelected = () => selected() && cloneInto(copySource());
+function reorder(front) {
+  const els = slide().elements;
+  const i = els.findIndex(e => e.id === selId);
+  const [el] = els.splice(i, 1);
+  front ? els.push(el) : els.unshift(el);
+  commit();
+}
+
+function addImage(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 800 / (img.width || 800), 500 / (img.height || 500));
+      const w = Math.round((img.width || 400) * k), ht = Math.round((img.height || 300) * k);
+      const id = uid();
+      deck.assets[id] = reader.result;
+      addElement(makeElement('image', { asset: id, w, h: ht, x: (R.W - w) / 2, y: (R.H - ht) / 2 }));
+    };
+    img.onerror = () => alert('Не удалось прочитать картинку');
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+/* ---------- мышь на холсте ---------- */
+const point = e => {
+  const r = $('#canvasWrap').getBoundingClientRect();
+  return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
+};
+function drag(e, onMove) {
+  const start = point(e);
+  const move = ev => { const p = point(ev); onMove(p.x - start.x, p.y - start.y, ev, p); };
+  const up = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', up);
+    removeEventListener('pointercancel', up);
+    // Простой клик не должен перерисовывать холст, иначе не сработает двойной клик
+    if (snapshot() !== lastSnap) commit();
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', up);
+  addEventListener('pointercancel', up);
+}
+
+function snap(el, guides) {
+  const axis = (pos, size, full, others, key) => {
+    for (const target of [full / 2, 0, full, ...others]) {
+      for (const offset of [size / 2, 0, size]) {
+        if (Math.abs(pos + offset - target) < 7) { guides.push({ [key]: target }); return target - offset; }
+      }
+    }
+    return pos;
+  };
+  const rest = slide().elements.filter(o => o.id !== el.id);
+  el.x = axis(el.x, el.w, R.W, rest.map(o => o.x + o.w / 2), 'x');
+  el.y = axis(el.y, el.h, R.H, rest.map(o => o.y + o.h / 2), 'y');
+}
+
+function updateDragged(el) {
+  const node = $(`#canvas .el[data-id="${CSS.escape(el.id)}"]`);
+  const fresh = R.renderSlide({ ...slide(), elements: [el], anims: [] }, deck.assets).firstChild;
+  node.replaceWith(fresh);
+}
+
+$('#canvasWrap').addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  if (editing) {
+    if (e.target.closest('[contenteditable]')) return;
+    document.activeElement.blur();
+  }
+  const dir = e.target.dataset.dir;
+  const el = selected();
+  if (dir === 'rot') {
+    e.preventDefault();
+    const cx = el.x + el.w / 2, cy = el.y + el.h / 2;
+    drag(e, (dx, dy, ev, p) => {
+      let a = Math.atan2(p.y - cy, p.x - cx) * 180 / Math.PI + 90;
+      if (ev.shiftKey) a = Math.round(a / 15) * 15;
+      el.rot = Math.round(a);
+      updateDragged(el); renderOverlay();
+    });
+  } else if (dir) {
+    e.preventDefault();
+    const o = { ...el };
+    const rad = o.rot * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+    const sx = dir.includes('e') ? 1 : dir.includes('w') ? -1 : 0;
+    const sy = dir.includes('s') ? 1 : dir.includes('n') ? -1 : 0;
+    drag(e, (dx, dy, ev) => {
+      // смещение мыши в системе координат объекта
+      const lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos;
+      let w = Math.max(10, o.w + sx * lx), ht = Math.max(10, o.h + sy * ly);
+      if (sx && sy && (o.type === 'image') !== ev.shiftKey) {
+        const k = Math.max(w / o.w, ht / o.h); w = o.w * k; ht = o.h * k;
+      }
+      // противоположная сторона остаётся на месте
+      const mx = sx * (w - o.w) / 2, my = sy * (ht - o.h) / 2;
+      const cx = o.x + o.w / 2 + mx * cos - my * sin;
+      const cy = o.y + o.h / 2 + mx * sin + my * cos;
+      Object.assign(el, { w: Math.round(w), h: Math.round(ht), x: Math.round(cx - w / 2), y: Math.round(cy - ht / 2) });
+      updateDragged(el); renderOverlay();
+    });
+  } else if (e.target.dataset.ghost) {
+    e.preventDefault();
+    const a = slide().anims.find(x => x.id === animId);
+    const { dx: x0, dy: y0 } = a;
+    drag(e, (dx, dy) => { a.dx = Math.round(x0 + dx); a.dy = Math.round(y0 + dy); renderOverlay(); });
+  } else {
+    const node = e.target.closest('#canvas .el');
+    if (!node) { selId = animId = null; renderOverlay(); renderPanel(); return; }
+    e.preventDefault();
+    document.activeElement.blur();
+    if (selId !== node.dataset.id) { selId = node.dataset.id; animId = null; }
+    renderOverlay(); renderPanel();
+    const target = selected();
+    const { x, y } = target;
+    let moved = false;
+    drag(e, (dx, dy, ev) => {
+      if (!moved && Math.hypot(dx, dy) < 4) return;
+      moved = true;
+      target.x = Math.round(x + dx); target.y = Math.round(y + dy);
+      const guides = [];
+      if (!ev.altKey) snap(target, guides);
+      updateDragged(target); renderOverlay(guides);
+    });
+  }
+});
+
+$('#canvasWrap').addEventListener('dblclick', e => {
+  const node = e.target.closest('#canvas .el');
+  if (!node || editing) return;
+  const el = slide().elements.find(x => x.id === node.dataset.id);
+  if (el.type !== 'text') return;
+  const current = $(`#canvas .el[data-id="${CSS.escape(el.id)}"] .txt`);
+  selId = el.id;
+  editing = true;
+  renderOverlay();
+  current.contentEditable = 'plaintext-only';
+  if (current.contentEditable !== 'plaintext-only') current.contentEditable = 'true';
+  current.focus();
+  getSelection().selectAllChildren(current);
+  current.addEventListener('blur', () => {
+    editing = false;
+    el.text = current.innerText.replace(/\n$/, '');
+    commit();
+  }, { once: true });
+});
+
+/* ---------- показ и предпросмотр ---------- */
+let show = null, previewTimer = 0, previewPlayer = null;
+
+function stopPreview() {
+  clearTimeout(previewTimer);
+  if (!previewPlayer) return;
+  previewPlayer.destroy();
+  previewPlayer = null;
+  renderCanvas();
+}
+// Проигрывает анимации текущего слайда прямо на холсте, клики имитируются паузами
+function preview() {
+  stopPreview();
+  selId = null; renderOverlay(); renderPanel();
+  previewPlayer = new R.SlidePlayer(slide(), deck.assets);
+  $('#canvas').replaceChildren(previewPlayer.stage);
+  const step = () => {
+    previewPlayer.next();
+    const longest = Math.max(0, ...previewPlayer.running.flatMap(r => r.anims.map(a => a.effect.getComputedTiming().endTime)));
+    previewTimer = setTimeout(previewPlayer.hasNext ? step : stopPreview, longest + (previewPlayer.hasNext ? 500 : 1500));
+  };
+  step();
+}
+
+function startShow(from) {
+  stopPreview();
+  document.activeElement.blur();
+  $('#show').classList.add('open');
+  show = R.createShow(deck, $('#show'), from);
+  $('#show').requestFullscreen?.().catch(() => {});
+}
+function stopShow() {
+  if (!show) return;
+  show.destroy();
+  show = null;
+  $('#show').classList.remove('open');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  render();
+}
+$('#showClose').onclick = stopShow;
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) stopShow(); else show?.refit(); });
+
+/* ---------- файлы ---------- */
+function download(name, text, type) {
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const fileName = () => deck.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'presentation';
+const usedDeck = () => {
+  const used = new Set(deck.slides.flatMap(s => s.elements.map(e => e.asset).filter(Boolean)));
+  return { ...deck, assets: Object.fromEntries(Object.entries(deck.assets).filter(([k]) => used.has(k))) };
+};
+
+function exportHtml() {
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const data = JSON.stringify(usedDeck()).replace(/</g, '\\u003c');
+  const css = [...document.querySelector('style').sheet.cssRules].map(r => r.cssText).filter(t => /^(\.stage|\.el)/.test(t)).join('\n');
+  const html = `<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(deck.name)}</title>
+<style>*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,sans-serif}
+#show{position:fixed;inset:0;cursor:pointer}
+${css}</style></head><body><div id="show"></div>
+<script>
+${createRuntime.toString()}
+createRuntime().createShow(${data}, document.getElementById('show'));
+addEventListener('keydown', e => { if (e.key === 'f' || e.key === 'F5') { e.preventDefault(); document.documentElement.requestFullscreen(); } });
+<\/script></body></html>`;
+  download(fileName() + '.html', html, 'text/html');
+}
+
+function loadDeck(d) {
+  deck = d;
+  cur = 0; selId = animId = null;
+  resetHistory();
+  scheduleSave();
+  render();
+}
+
+/* ---------- кнопки и клавиатура ---------- */
+document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addElement(makeElement(b.dataset.add, b.dataset.add === 'text' && isDark(slide().bg) ? { color: '#ffffff' } : {})));
+function isDark(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return ((n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114) < 128;
+}
+$('#addShape').onchange = e => { if (e.target.value) addElement(makeElement(e.target.value)); e.target.value = ''; e.target.blur(); };
+$('#bImage').onclick = () => $('#fImage').click();
+$('#fImage').onchange = e => { addImage(e.target.files[0]); e.target.value = ''; };
+$('#bEmoji').onclick = () => {
+  const s = prompt('Введите эмодзи (его можно двигать и анимировать):', '🚀');
+  if (s) addElement(makeElement('text', { text: s, size: 140, w: 220, h: 190, x: 530, y: 265 }));
+};
+$('#bUndo').onclick = () => travel(undoStack, redoStack);
+$('#bRedo').onclick = () => travel(redoStack, undoStack);
+$('#bNew').onclick = () => {
+  if (!confirm('Создать новую презентацию? Текущая будет заменена — сохраните её в файл, если она нужна.')) return;
+  loadDeck({ name: 'Новая презентация', slides: [newSlide()], assets: {} });
+};
+$('#bOpen').onclick = () => $('#fOpen').click();
+$('#fOpen').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try { loadDeck(normalizeDeck(JSON.parse(await file.text()))); }
+  catch (err) { alert('Не удалось открыть файл: ' + err.message); }
+};
+$('#bSave').onclick = () => download(fileName() + '.json', JSON.stringify(usedDeck()), 'application/json');
+$('#bExport').onclick = exportHtml;
+$('#bPreview').onclick = preview;
+$('#bShow').onclick = () => startShow(cur);
+$('#deckName').onchange = e => { deck.name = e.target.value; commit(false); };
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; renderPanel(); renderOverlay(); });
+
+addEventListener('keydown', e => {
+  if (show) { if (e.key === 'Escape') stopShow(); return; }
+  if (e.key === 'F5') { e.preventDefault(); startShow(e.shiftKey ? cur : 0); return; }
+  if (editing) { if (e.key === 'Escape') document.activeElement.blur(); return; }
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const code = e.code; // не зависит от раскладки клавиатуры
+  const el = selected();
+  if (mod && code === 'KeyZ') { e.preventDefault(); e.shiftKey ? travel(redoStack, undoStack) : travel(undoStack, redoStack); }
+  else if (mod && code === 'KeyY') { e.preventDefault(); travel(redoStack, undoStack); }
+  else if (mod && code === 'KeyD') { e.preventDefault(); duplicateSelected(); }
+  else if (mod && code === 'KeyC' && el) clipboard = copySource();
+  else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); }
+  else if (e.key === 'Escape') { selId = animId = null; renderOverlay(); renderPanel(); }
+  else if (e.key.startsWith('Arrow') && el) {
+    e.preventDefault();
+    const d = e.shiftKey ? 10 : 1;
+    if (e.key === 'ArrowLeft') el.x -= d;
+    if (e.key === 'ArrowRight') el.x += d;
+    if (e.key === 'ArrowUp') el.y -= d;
+    if (e.key === 'ArrowDown') el.y += d;
+    commit();
+  } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+    cur = Math.max(0, Math.min(deck.slides.length - 1, cur + (e.key === 'PageDown' ? 1 : -1)));
+    selId = null; render();
+  }
+});
+
+addEventListener('paste', e => {
+  if (show || editing || /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+  const file = [...e.clipboardData.files].find(f => f.type.startsWith('image/'));
+  if (file) addImage(file);
+  else if (clipboard) cloneInto(clipboard);
+});
+
+new ResizeObserver(() => { if (!previewPlayer) fitCanvas(); }).observe($('#main'));
+// Любое действие в редакторе прерывает предпросмотр
+addEventListener('pointerdown', () => stopPreview(), true);
+
+restore().then(() => { resetHistory(); render(); });
+</script>
+</body>
+</html>
