@@ -38,6 +38,8 @@
   #canvas .el { cursor:move; }
   .el { position:absolute; }
   .el .fx, .el .emph, .el .content { width:100%; height:100%; }
+  .el .content { position:relative; }
+  .el .label { position:absolute; display:flex; align-items:center; }
   .el .content { display:flex; overflow:hidden; }
   .el .content > svg, .el .content > img { width:100%; height:100%; display:block; overflow:visible; }
   .el .content > img { object-fit:contain; -webkit-user-drag:none; user-select:none; }
@@ -143,6 +145,26 @@ function createRuntime() {
     heart: 'M50 95 C20 70 0 52 0 29 C0 12 13 2 27 2 C38 2 46 9 50 18 C54 9 62 2 73 2 C87 2 100 12 100 29 C100 52 80 70 50 95 Z'
   };
 
+  // Где внутри фигуры размещается текст: левый, верхний, правый, нижний край (доли размера)
+  const TEXT_AREA = { rect: [0, 0, 1, 1], ellipse: [.146, .146, .854, .854], triangle: [.2, .45, .8, .98], star: [.25, .34, .75, .76], arrow: [0, .3, .75, .7], heart: [.12, .16, .88, .66] };
+
+  function textBox(el, splitText) {
+    const t = document.createElement('div');
+    t.className = 'txt';
+    Object.assign(t.style, {
+      fontSize: el.size + 'px', color: el.color, textAlign: el.align, fontFamily: el.font,
+      fontWeight: el.bold ? '700' : '400', fontStyle: el.italic ? 'italic' : 'normal', lineHeight: '1.2'
+    });
+    if (splitText) {
+      for (const ch of Array.from(el.text)) {
+        const s = document.createElement('span');
+        s.textContent = ch;
+        t.appendChild(s);
+      }
+    } else t.textContent = el.text;
+    return t;
+  }
+
   function shapeSvg(el) {
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', `0 0 ${el.w} ${el.h}`);
@@ -179,19 +201,7 @@ function createRuntime() {
     const emph = document.createElement('div'); emph.className = 'emph';
     const content = document.createElement('div'); content.className = 'content';
     if (el.type === 'text') {
-      const t = document.createElement('div');
-      t.className = 'txt';
-      Object.assign(t.style, {
-        fontSize: el.size + 'px', color: el.color, textAlign: el.align, fontFamily: el.font,
-        fontWeight: el.bold ? '700' : '400', fontStyle: el.italic ? 'italic' : 'normal', lineHeight: '1.2'
-      });
-      if (splitText) {
-        for (const ch of Array.from(el.text)) {
-          const s = document.createElement('span');
-          s.textContent = ch;
-          t.appendChild(s);
-        }
-      } else t.textContent = el.text;
+      const t = textBox(el, splitText);
       content.style.alignItems = 'center';
       content.style.background = el.bg || 'transparent';
       content.style.borderRadius = (el.radius || 0) + 'px';
@@ -205,6 +215,15 @@ function createRuntime() {
       content.appendChild(img);
     } else {
       content.appendChild(shapeSvg(el));
+      const area = TEXT_AREA[el.type];
+      if (area) {
+        const label = document.createElement('div');
+        label.className = 'label';
+        const [l, t, r, b] = area.map(v => v * 100 + '%');
+        Object.assign(label.style, { left: l, top: t, width: `calc(${r} - ${l})`, height: `calc(${b} - ${t})` });
+        label.appendChild(textBox(el, false));
+        content.appendChild(label);
+      }
     }
     emph.appendChild(content);
     fx.appendChild(emph);
@@ -494,7 +513,7 @@ function createRuntime() {
     return api;
   }
 
-  return { W, H, SHAPES, hoverAnimation, renderSlide, SlidePlayer, createShow, buildSteps };
+  return { W, H, SHAPES, TEXT_AREA, hoverAnimation, renderSlide, SlidePlayer, createShow, buildSteps };
 }
 
 /* ============================================================
@@ -532,6 +551,7 @@ function makeElement(type, extra = {}) {
   if (type === 'text') Object.assign(el, { text: 'Текст', size: 48, color: '#1c2030', align: 'center', font: FONTS[0][0], bold: false, italic: false, bg: '', radius: 0, h: 100, y: 310 });
   else if (type === 'image') Object.assign(el, { asset: '', radius: 0 });
   else Object.assign(el, { fill: '#6c8cff', stroke: '#1c2030', strokeWidth: 0, radius: type === 'rect' ? 16 : 0 });
+  if (R.TEXT_AREA[type]) Object.assign(el, { text: '', size: 32, color: '#ffffff', align: 'center', font: FONTS[0][0], bold: false, italic: false });
   if (['ellipse', 'triangle', 'star', 'heart'].includes(type)) Object.assign(el, { x: 540, w: 200 });
   if (type === 'line') Object.assign(el, { h: 24, y: 348, strokeWidth: 8 });
   return Object.assign(el, extra);
@@ -572,7 +592,7 @@ function demoDeck() {
   const s3 = newSlide('#1b1f3b');
   const h3 = makeElement('text', { x: 80, y: 80, w: 1120, h: 100, text: 'Наведите курсор на фигуры', size: 56, bold: true, color: '#ffffff' });
   const hovers = [['rect', 'jelly', '#2ec4b6'], ['star', 'spin', '#ffd23f'], ['ellipse', 'grow', '#ff5d73'], ['heart', 'heartbeat', '#ff3d81']]
-    .map(([type, hover, fill], i) => makeElement(type, { x: 130 + i * 280, y: 320, w: 180, h: 180, fill, hover, hoverLoop: true }));
+    .map(([type, hover, fill], i) => makeElement(type, { x: 130 + i * 280, y: 320, w: 180, h: 180, fill, hover, hoverLoop: true, ...(type === 'rect' || type === 'ellipse' ? { text: type === 'rect' ? 'Желе' : 'Рост', bold: true } : {}) }));
   s3.elements.push(h3, ...hovers);
   return { name: 'Моя презентация', slides: [s1, s2, s3], assets: {} };
 }
@@ -843,18 +863,22 @@ function panelDesign(p) {
     p.append(h('p', { className: 'hint', textContent: 'Выберите объект на слайде или добавьте новый с панели сверху. Двойной клик по тексту — редактирование. Картинку можно вставить из буфера (Ctrl+V).' }));
     return;
   }
+  const textControls = () => [
+    field(el, 'text', 'textarea'),
+    row('Шрифт', field(el, 'font', 'select', { options: FONTS })),
+    row('Размер', field(el, 'size', 'number', { min: 8, max: 400 })),
+    row('Цвет текста', field(el, 'color', 'color')),
+    buttons(
+      button('Ж', () => { el.bold = !el.bold; commit(); }, el.bold ? 'on' : ''),
+      button('К', () => { el.italic = !el.italic; commit(); }, el.italic ? 'on' : ''),
+      ...[['left', '⇤'], ['center', '↔'], ['right', '⇥']].map(([v, t]) => button(t, () => { el.align = v; commit(); }, el.align === v ? 'on' : '')))];
   if (el.type === 'text') {
-    p.append(title('Текст'),
-      field(el, 'text', 'textarea'),
-      row('Шрифт', field(el, 'font', 'select', { options: FONTS })),
-      row('Размер', field(el, 'size', 'number', { min: 8, max: 400 })),
-      row('Цвет', field(el, 'color', 'color')),
+    p.append(title('Текст'), ...textControls(),
       row('Фон', optionalColor(el, 'bg', '#ffd23f')),
-      row('Скругление', field(el, 'radius', 'number', { min: 0 })),
-      buttons(
-        button('Ж', () => { el.bold = !el.bold; commit(); }, el.bold ? 'on' : ''),
-        button('К', () => { el.italic = !el.italic; commit(); }, el.italic ? 'on' : ''),
-        ...[['left', '⇤'], ['center', '↔'], ['right', '⇥']].map(([v, t]) => button(t, () => { el.align = v; commit(); }, el.align === v ? 'on' : ''))));
+      row('Скругление', field(el, 'radius', 'number', { min: 0 })));
+    const under = shapeUnder(el);
+    if (under) p.append(buttons(button('⤵ Вставить в фигуру под ним', () => mergeIntoShape(el, under), 'primary')),
+      h('p', { className: 'hint', textContent: 'Текст и фигура станут одним предметом и будут анимироваться вместе.' }));
   } else if (el.type === 'image') {
     p.append(title('Картинка'), row('Скругление', field(el, 'radius', 'number', { min: 0 })));
   } else {
@@ -862,6 +886,7 @@ function panelDesign(p) {
     if (el.type !== 'line') p.append(row('Обводка', color(el, 'stroke', '#000000')));
     p.append(row('Толщина', field(el, 'strokeWidth', 'number', { min: 0, max: 100 })));
     if (el.type === 'rect') p.append(row('Скругление', field(el, 'radius', 'number', { min: 0 })));
+    if (R.TEXT_AREA[el.type]) p.append(title('Текст внутри'), ...textControls(), h('p', { className: 'hint', textContent: 'Можно и двойным кликом по фигуре.' }));
   }
   p.append(title('Положение'),
     row('X', field(el, 'x', 'number')), row('Y', field(el, 'y', 'number')),
@@ -876,7 +901,8 @@ function panelDesign(p) {
 
 function elementLabel(el) {
   const names = { text: 'Текст', image: 'Картинка', rect: 'Прямоугольник', ellipse: 'Круг', triangle: 'Треугольник', star: 'Звезда', arrow: 'Стрелка', heart: 'Сердце', line: 'Линия' };
-  return el.type === 'text' ? `«${el.text.slice(0, 22)}»` : names[el.type];
+  if (el.type === 'text') return `«${el.text.slice(0, 22)}»`;
+  return el.text ? `${names[el.type]} «${el.text.slice(0, 14)}»` : names[el.type];
 }
 
 function panelAnim(p) {
@@ -974,9 +1000,8 @@ function addElement(el) {
 }
 function deleteSelected() {
   if (!selected()) return;
-  slide().elements = slide().elements.filter(e => e.id !== selId);
-  slide().anims = slide().anims.filter(a => a.elId !== selId);
-  selId = animId = null;
+  deleteSelectedSilently();
+  selId = null;
   commit();
 }
 function cloneInto(source) {
@@ -994,6 +1019,24 @@ function reorder(front) {
   const [el] = els.splice(i, 1);
   front ? els.push(el) : els.unshift(el);
   commit();
+}
+
+// Фигура без своего текста, на которой лежит надпись
+function shapeUnder(label) {
+  const cx = label.x + label.w / 2, cy = label.y + label.h / 2;
+  return [...slide().elements].reverse().find(e => R.TEXT_AREA[e.type] && !e.text && cx >= e.x && cx <= e.x + e.w && cy >= e.y && cy <= e.y + e.h);
+}
+function mergeIntoShape(label, shape) {
+  for (const k of ['text', 'size', 'color', 'align', 'font', 'bold', 'italic']) shape[k] = label[k];
+  selId = label.id;
+  deleteSelectedSilently();
+  selId = shape.id;
+  commit();
+}
+function deleteSelectedSilently() {
+  slide().elements = slide().elements.filter(e => e.id !== selId);
+  slide().anims = slide().anims.filter(a => a.elId !== selId);
+  animId = null;
 }
 
 function addImage(file) {
@@ -1121,7 +1164,7 @@ $('#canvasWrap').addEventListener('dblclick', e => {
   const node = e.target.closest('#canvas .el');
   if (!node || editing) return;
   const el = slide().elements.find(x => x.id === node.dataset.id);
-  if (el.type !== 'text') return;
+  if (el.type !== 'text' && !R.TEXT_AREA[el.type]) return;
   const current = $(`#canvas .el[data-id="${CSS.escape(el.id)}"] .txt`);
   selId = el.id;
   editing = true;
@@ -1267,12 +1310,18 @@ function prstGeom(prst, radius, w, ht) {
   if (prst === 'rect' && r > 0) return `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${Math.round(r * 100000)}"/></a:avLst></a:prstGeom>`;
   return `<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>`;
 }
-const custGeom = (w, ht, paths) => `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${w}" h="${ht}">${paths}</a:path></a:pathLst></a:custGeom>`;
+// area — текстовая область в долях фигуры; задаётся формулами от её ширины и высоты, как в самом PowerPoint
+function custGeom(w, ht, paths, area) {
+  const guides = area ? area.map((v, i) => `<a:gd name="t${i}" fmla="*/ ${i % 2 ? 'h' : 'w'} ${Math.round(v * 1000)} 1000"/>`).join('') : '';
+  const [l, t, r, b] = area ? ['t0', 't1', 't2', 't3'] : ['0', '0', 'r', 'b'];
+  return `<a:custGeom><a:avLst/><a:gdLst>${guides}</a:gdLst><a:ahLst/><a:cxnLst/><a:rect l="${l}" t="${t}" r="${r}" b="${b}"/><a:pathLst><a:path w="${w}" h="${ht}">${paths}</a:path></a:pathLst></a:custGeom>`;
+}
 // Те же контуры, что и на экране, переведённые в фигуру PowerPoint
-function shapeGeom(d) {
+function shapeGeom(d, area, w, ht) {
   const t = d.match(/[MLCZ]|-?[\d.]+/g);
   let out = '', i = 0, cmd = '';
-  const pt = () => `<a:pt x="${Math.round(t[i++] * 1000)}" y="${Math.round(t[i++] * 1000)}"/>`;
+  const W = emu(w), H = emu(ht); // контур и область текста — в одном масштабе
+  const pt = () => `<a:pt x="${Math.round(t[i++] / 100 * W)}" y="${Math.round(t[i++] / 100 * H)}"/>`;
   while (i < t.length) {
     if (/[MLCZ]/.test(t[i])) cmd = t[i++];
     if (cmd === 'M') out += `<a:moveTo>${pt()}</a:moveTo>`;
@@ -1280,7 +1329,17 @@ function shapeGeom(d) {
     else if (cmd === 'C') out += `<a:cubicBezTo>${pt()}${pt()}${pt()}</a:cubicBezTo>`;
     else out += '<a:close/>';
   }
-  return custGeom(100000, 100000, out);
+  return custGeom(W, H, out, area);
+}
+
+function textBody(el, alpha) {
+  const rPr = `lang="ru-RU" sz="${Math.round(Math.min(4000, Math.max(1, el.size * .75)) * 100)}" b="${el.bold ? 1 : 0}" i="${el.italic ? 1 : 0}" dirty="0"`;
+  const font = xml(PPT_FONTS[el.font] || 'Arial');
+  const props = `${solid(el.color, alpha)}<a:latin typeface="${font}"/><a:cs typeface="${font}"/>`;
+  const algn = { left: 'l', center: 'ctr', right: 'r' }[el.align] || 'ctr';
+  const paragraphs = el.text.split('\n').map(line => `<a:p><a:pPr algn="${algn}"/>` +
+    (line ? `<a:r><a:rPr ${rPr}>${props}</a:rPr><a:t>${xml(line)}</a:t></a:r>` : '') + `<a:endParaRPr ${rPr}>${props}</a:endParaRPr></a:p>`).join('');
+  return `<p:txBody><a:bodyPr wrap="square" lIns="${emu(8)}" tIns="${emu(4)}" rIns="${emu(8)}" bIns="${emu(4)}" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paragraphs}</p:txBody>`;
 }
 
 function shapeXml(el, id, image, link = '') {
@@ -1301,13 +1360,7 @@ function shapeXml(el, id, image, link = '') {
     txBox = ' txBox="1"';
     geom = prstGeom('rect', el.radius, el.w, el.h);
     fill = el.bg ? solid(el.bg, alpha) : '<a:noFill/>';
-    const rPr = `lang="ru-RU" sz="${Math.round(Math.min(4000, Math.max(1, el.size * .75)) * 100)}" b="${el.bold ? 1 : 0}" i="${el.italic ? 1 : 0}" dirty="0"`;
-    const font = xml(PPT_FONTS[el.font] || 'Arial');
-    const props = `${solid(el.color, alpha)}<a:latin typeface="${font}"/><a:cs typeface="${font}"/>`;
-    const algn = { left: 'l', center: 'ctr', right: 'r' }[el.align] || 'ctr';
-    const paragraphs = el.text.split('\n').map(line => `<a:p><a:pPr algn="${algn}"/>` +
-      (line ? `<a:r><a:rPr ${rPr}>${props}</a:rPr><a:t>${xml(line)}</a:t></a:r>` : '') + `<a:endParaRPr ${rPr}>${props}</a:endParaRPr></a:p>`).join('');
-    body = `<p:txBody><a:bodyPr wrap="square" lIns="${emu(8)}" tIns="${emu(4)}" rIns="${emu(8)}" bIns="${emu(4)}" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paragraphs}</p:txBody>`;
+    body = textBody(el, alpha);
   } else if (el.type === 'line') {
     const w = emu(el.w), ht = emu(el.h);
     geom = custGeom(w, ht, `<a:moveTo><a:pt x="0" y="${Math.round(ht / 2)}"/></a:moveTo><a:lnTo><a:pt x="${w}" y="${Math.round(ht / 2)}"/></a:lnTo>`);
@@ -1320,7 +1373,8 @@ function shapeXml(el, id, image, link = '') {
       // На экране обводка рисуется внутри рамки, в PowerPoint — по центру контура
       box = [el.x + sw / 2, el.y + sw / 2, Math.max(1, el.w - sw), Math.max(1, el.h - sw)];
       geom = prstGeom(el.type, el.type === 'rect' ? el.radius : 0, box[2], box[3]);
-    } else geom = shapeGeom(R.SHAPES[el.type]);
+    } else geom = shapeGeom(R.SHAPES[el.type], R.TEXT_AREA[el.type], el.w, el.h);
+    if (el.text) body = textBody(el, alpha);
   }
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" ${name}>${link}</p:cNvPr><p:cNvSpPr${txBox}/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(...box, el.rot)}${geom}${fill}${line}${glow}</p:spPr>${body}</p:sp>`;
 }
